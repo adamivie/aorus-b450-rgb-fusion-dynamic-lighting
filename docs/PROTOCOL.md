@@ -58,3 +58,47 @@ encoder would be a guess, so the adapter classifies `F60`+ as `F60Plus` and refu
 needs a characterisation, for example an SMBus trace of RGB Fusion 2 on an F60+ BIOS.
 
 BIOS strings must match `^F[0-9]{1,3}[a-z]?$`. Anything else is `Unknown` and refused.
+
+## Findings from GIGABYTE RGB Fusion 26.09.23.1 (UpdPack_B26.0923.1)
+
+Behavioural facts read from LedLib2 24.01.12.01 (managed) and SMBCtrl.dll 25.1.22.1 (native, x86) for
+interoperability. Recorded here as a specification; no GIGABYTE code is reused.
+
+**How RGB Fusion picks a controller on a B450 (MB id `A_B450` = 105).** It gets two IDs from the BIOS through
+a software SMI (port 0xB2, AX = 0xB364 for "LED ID v3", 0xB464 for "LED ID v4") and logs both to the
+Application event log (source `LedLib2`: `LED ID v3 is 0x…`, `LED ID v4 is 0x…`). This project never issues
+that SMI. It only reads the logged values.
+
+| siv_pid = v3>>28 | led_func_type = (v4>>20)&0xF | Controller |
+|---|---|---|
+| 3 | > 6 | IT8295 at SMBus 0x68, 9 divisions (rounded up to 10 slots) |
+| 3 | ≤ 6 | No MCU: GPIO-driven "mono" LEDs (`monocled.dll`) |
+| ≥ 4 | ≠ 0 | IT8297-family USB HID controller |
+| 2 | ≠ 0 | IT8295 |
+| 1 | – | Older discrete MCU |
+
+**IT8295 transport on B450: plain PIIX4 SMBus.** SMBCtrl only uses the FCH DesignWare I2C controllers for
+MB ids > 110 and for addresses 0x65/0x66. For B450 it does a standard SMBus Block Write: HSTADD=0xD0,
+HSTCMD=cmd, HSTDAT0=len, then the BLKDAT bytes, then HSTCNT=0x54. The only addition is toggling bit 1 of host
+register 0x0D around the transfer (Intel's E32B bit). The UEFI `SMBMutex` variable handshake (GUID
+`{01368881-C4AD-4B1D-B631-D57A8EC8DB6B}`) is used only on the Z270N-Gaming 5.
+
+**IT8295 command set used by RGB Fusion** (8-bit address 0xD0 = 7-bit 0x68):
+
+| Command | Transaction | Purpose |
+|---|---|---|
+| 0x20, 0x22, 0x24, 0x26, 0x28 | Block Write 32 bytes | Division slot pairs (same as the pre-F60 layout above) |
+| 0x17 | Write Word 0x01FF when the board reports 9 divisions (all B450 IT8295 cases), else Write Byte 0xFF | Apply. RGB Fusion can also apply a single division with value `1 << division`. |
+| 0x30 | Block Read 4 bytes | IT8295 firmware version (big-endian u32) |
+| 0x19 | Block Write 16 or 20 bytes (20 for firmware 0x00020001-0x0003FFFF) | RGB strip pin/colour-order definition |
+| 0x1E | Write Byte 0 | Commits the strip pin definition |
+
+Firmware version classes RGB Fusion distinguishes: 0x0001xxxx (v1, 8 divisions), 0x0002xxxx (v2; 0x00020100
+and 0x00020201 add "array control"; 0x00020500), 0x0003xxxx (v5, adds "all wave").
+
+**What this means for "F60+".** Nothing in RGB Fusion keys on the BIOS version. It keys on the LED IDs and the
+IT8295 firmware version. The F60 change reported in OpenRGB #1243 is therefore most likely one of:
+(a) the BIOS reports different LED IDs, so RGB Fusion uses a different controller path;
+(b) the IT8295 firmware differs (detectable through command 0x30);
+(c) the strip pin definition (0x19) changed, so colours or headers map differently.
+The `inventory` command answers (a) without touching hardware.

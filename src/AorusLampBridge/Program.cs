@@ -21,6 +21,7 @@ internal static class Cli
             {
                 "doctor" => Doctor(log, args[1..]),
                 "test-zone" => TestZone(log, args[1..]),
+                "inventory" => args.Length == 1 ? Inventory.Run(log) : UsageError(log, "inventory takes no options."),
                 _ => UsageError(log, $"Unknown command \"{args[0]}\"."),
             };
         }
@@ -38,6 +39,11 @@ internal static class Cli
           AorusLampBridge doctor [--module PATH] [--pawnio PATH]
               Read-only. Checks board, BIOS/protocol variant, competing RGB software, PawnIO,
               the SMBus controller identity and the shared SMBus mutex. Sends NO SMBus transactions.
+
+          AorusLampBridge inventory
+              Read-only. Records how GIGABYTE RGB Fusion drives this board: the firmware LED IDs it logged
+              (Application event log), its registry keys and build, optional RGB Fusion text logs, and any
+              ITE USB lighting controller. Never loads PawnIO or touches the SMBus.
 
           AorusLampBridge test-zone --division N --color RRGGBB [--yes] [--module PATH] [--pawnio PATH]
               Re-runs every doctor check, then writes ONE static colour to division N (0-9).
