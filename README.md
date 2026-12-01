@@ -15,16 +15,19 @@ driver or scheduled task yet; those wait for your OK on step 1.
 1. Must run elevated.
 2. WMI `Win32_BaseBoard.Product` must be exactly `B450 AORUS M` and the manufacturer exactly
    `Gigabyte Technology Co., Ltd.` (ordinal comparison, no trimming).
-3. `Win32_BIOS.SMBIOSBIOSVersion` is logged and classified as pre-F60, F60+ or unknown. Only pre-F60 is
-   implemented. F60+ and unknown are refused (see [docs/PROTOCOL.md](docs/PROTOCOL.md)).
+3. `Win32_BIOS.SMBIOSBIOSVersion` is logged and classified as pre-F60, F60+ or unknown. Unknown is refused.
+   Before any write, a variant gate also requires (a) the LED IDs RGB Fusion logged to select the IT8295
+   (mandatory on F60+; any other path is refused on every BIOS), and (b) an IT8295 firmware version, read
+   from the device, in a class RGB Fusion recognises (see [docs/PROTOCOL.md](docs/PROTOCOL.md)).
 4. Refuses if RGB Fusion, GIGABYTE Control Center, OpenRGB or SignalRGB is running, matched by process
    name, install path or running service. Refuses if processes can't be enumerated.
 5. PawnIO is loaded only after gates 1-2 pass. The `SmbusPIIX4.bin` hash is pinned. The SMBus controller must
    be PCI `1022:790B` with Gigabyte subsystem vendor `1458`.
 6. Every bus operation holds `Global\Access_SMBUS.HTP.Method`, the mutex shared with HWiNFO, OpenRGB and
    other hardware tools.
-7. The hardware layer can only send a 32-byte block write to 0x68 at command 0x20/0x22/0x24/0x26/0x28, or the
-   apply word 0x01FF at 0x17. There is no read, probe or scan code at all.
+7. The hardware layer can only send a 32-byte block write to 0x68 at command 0x20/0x22/0x24/0x26/0x28, the
+   apply word 0x01FF at 0x17, or the 4-byte firmware-version block read at 0x30. There is no other read,
+   probe or scan code.
 
 ## Step 1 on the PC
 

@@ -10,11 +10,25 @@ namespace AorusLampBridge.Core;
 public static class PawnIoPacking
 {
     public const ulong SmbusWrite = 0;
+    public const ulong SmbusRead = 1;
     public const ulong SizeWordData = 3;
     public const ulong SizeBlockData = 5;
 
     public static ulong[] WordWrite(byte address, byte command, ushort value) =>
         [address, SmbusWrite, command, SizeWordData, value];
+
+    public static ulong[] BlockRead(byte address, byte command) => [address, SmbusRead, command, SizeBlockData];
+
+    /// <summary>Unpacks the five output cells of a block read: byte 0 = length, then the data.</summary>
+    public static byte[] UnpackBlock(ReadOnlySpan<ulong> cells)
+    {
+        if (cells.Length != 5) throw new ArgumentException("Block read returns 5 cells.", nameof(cells));
+        Span<byte> data = stackalloc byte[40];
+        for (int i = 0; i < 5; i++) BinaryPrimitives.WriteUInt64LittleEndian(data.Slice(i * 8, 8), cells[i]);
+        int len = data[0];
+        if (len is < 1 or > 32) throw new InvalidDataException($"Invalid SMBus block length {len}.");
+        return data.Slice(1, len).ToArray();
+    }
 
     public static ulong[] BlockWrite(byte address, byte command, ReadOnlySpan<byte> values)
     {

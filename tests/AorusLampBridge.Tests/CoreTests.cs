@@ -37,10 +37,10 @@ public class BiosVersionTests
     }
 
     [Fact]
-    public void OnlyPreF60IsImplemented()
+    public void UnknownVariantIsNeverImplemented()
     {
         Assert.True(ProtocolSupport.IsImplemented(ProtocolVariant.PreF60));
-        Assert.False(ProtocolSupport.IsImplemented(ProtocolVariant.F60Plus));
+        Assert.True(ProtocolSupport.IsImplemented(ProtocolVariant.F60Plus));
         Assert.False(ProtocolSupport.IsImplemented(ProtocolVariant.Unknown));
     }
 }
@@ -63,7 +63,7 @@ public class BoardGuardTests
     public void RejectsAnyOtherProduct(string? product) => Assert.False(BoardGuard.Evaluate(Id(product)).Allowed);
 
     [Fact] public void RejectsOtherManufacturer() => Assert.False(BoardGuard.Evaluate(Id(mfr: "ASUSTeK COMPUTER INC.")).Allowed);
-    [Fact] public void RejectsF60Plus() => Assert.Contains(BoardGuard.Evaluate(Id(bios: "F64a")).Reasons, r => r.Contains("F60+"));
+    [Fact] public void F60PlusPassesBoardGateLeavingEvidenceToVariantGate() => Assert.True(BoardGuard.Evaluate(Id(bios: "F68c")).Allowed);
     [Fact] public void BoardOnlyCheckIgnoresBios() => Assert.True(BoardGuard.IsRequiredBoard(Id(bios: "F64a")));
     [Fact] public void BoardOnlyCheckIsExact() => Assert.False(BoardGuard.IsRequiredBoard(Id("B450 AORUS M ")));
     [Fact] public void RejectsUnknownBios() => Assert.False(BoardGuard.Evaluate(Id(bios: "Default string")).Allowed);
@@ -128,6 +128,7 @@ public class Fusion2ProtocolTests
             Calls.Add($"pair {command:X2} {payload32.Length}");
         }
         public void Apply() { Assert.Equal(1, Depth); Calls.Add("apply"); }
+        public uint ReadFirmwareVersion() { Assert.Equal(1, Depth); Calls.Add("fw"); return 0x00020500; }
         private sealed class Release(RecordingBus b) : IDisposable { public void Dispose() { b.Depth--; b.Calls.Add("release"); } }
     }
 
@@ -157,6 +158,19 @@ public class PawnIoPackingTests
         Assert.Equal(32, bytes[0]);
         Assert.Equal(data, bytes[1..33]);
         Assert.All(bytes[33..], b => Assert.Equal(0, b));
+    }
+
+    [Fact]
+    public void BlockReadRequest() => Assert.Equal(new ulong[] { 0x68, 1, 0x30, 5 }, PawnIoPacking.BlockRead(0x68, 0x30));
+
+    [Fact]
+    public void UnpacksBlockRead()
+    {
+        // length 4, data 00 02 05 00
+        ulong[] cells = [0x0000_0005_0200_04UL, 0, 0, 0, 0];
+        Assert.Equal(new byte[] { 0x00, 0x02, 0x05, 0x00 }, PawnIoPacking.UnpackBlock(cells));
+        Assert.Throws<InvalidDataException>(() => PawnIoPacking.UnpackBlock([0UL, 0, 0, 0, 0]));
+        Assert.Throws<InvalidDataException>(() => PawnIoPacking.UnpackBlock([33UL, 0, 0, 0, 0]));
     }
 
     [Theory] [InlineData(0)] [InlineData(33)]

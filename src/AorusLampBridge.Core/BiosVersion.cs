@@ -45,21 +45,20 @@ public sealed record BiosVersion(string Raw, int Number, string BetaSuffix)
 }
 
 /// <summary>
-/// Which protocol variants this build can drive. Adding F60+ support means implementing its encoder and
-/// flipping it here only after it is characterised on real hardware.
+/// Which protocol variants this build can drive. F60+ is implemented, but <see cref="VariantGate"/> only allows
+/// it with controller evidence (RGB Fusion's logged LED IDs and the IT8295 firmware version).
 /// </summary>
 public static class ProtocolSupport
 {
-    public static bool IsImplemented(ProtocolVariant variant) => variant == ProtocolVariant.PreF60;
+    public static bool IsImplemented(ProtocolVariant variant) => variant is ProtocolVariant.PreF60 or ProtocolVariant.F60Plus;
 
     public static string Explain(ProtocolVariant variant) => variant switch
     {
         ProtocolVariant.PreF60 =>
             "Pre-F60 IT8295 slot protocol (implemented).",
         ProtocolVariant.F60Plus =>
-            "F60+ protocol. Gigabyte changed the controller protocol in BIOS F60 (OpenRGB issue #1243). " +
-            "No public description of the new protocol exists, so it is not implemented and writes are refused. " +
-            "It must be characterised (for example from an RGB Fusion 2 SMBus trace on this board) before support is added.",
+            "F60+ (OpenRGB issue #1243). Driven with the IT8295 command set GIGABYTE RGB Fusion 26.09.23.1 uses on this " +
+            "board; allowed only when RGB Fusion's logged LED IDs select the IT8295 and the IT8295 firmware version is recognised.",
         _ =>
             "Unrecognised BIOS version format; protocol variant cannot be determined, so writes are refused.",
     };

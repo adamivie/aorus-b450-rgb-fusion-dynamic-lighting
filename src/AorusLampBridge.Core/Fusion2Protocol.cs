@@ -43,6 +43,9 @@ public static class Fusion2Protocol
     public const byte ApplyCommand = 0x17;
     public const ushort ApplyValue = 0x01FF;
 
+    /// <summary>Block Read, 4 bytes, big-endian firmware version (RGB Fusion reads this at every start).</summary>
+    public const byte FirmwareCommand = 0x30;
+
     public const byte ModeStatic = 0x04;
     public const byte BrightnessMax = 0x64;
 
@@ -94,6 +97,25 @@ public static class Fusion2Protocol
         return (command, payload);
     }
 
+    public static uint ParseFirmware(ReadOnlySpan<byte> block)
+    {
+        if (block.Length != 4) throw new InvalidDataException($"Firmware version block must be 4 bytes, got {block.Length}.");
+        return (uint)block[0] << 24 | (uint)block[1] << 16 | (uint)block[2] << 8 | block[3];
+    }
+
+    /// <summary>Firmware classes RGB Fusion 26.09.23.1 recognises: 0x0001xxxx, 0x0002xxxx, 0x0003xxxx.</summary>
+    public static bool IsKnownFirmware(uint version) => version is >= 0x0001_0000 and < 0x0004_0000;
+
+    public static string DescribeFirmware(uint version) => version switch
+    {
+        >= 0x0001_0000 and < 0x0002_0000 => "class v1",
+        0x0002_0100 or 0x0002_0201 => "class v2 (array control)",
+        0x0002_0500 => "class v2 (0x00020500)",
+        >= 0x0002_0000 and < 0x0003_0000 => "class v2",
+        >= 0x0003_0000 and < 0x0004_0000 => "class v3 (all-wave)",
+        _ => "unrecognised",
+    };
+
     public static void ValidateDivision(int division)
     {
         if ((uint)division >= DivisionCount)
@@ -103,11 +125,13 @@ public static class Fusion2Protocol
 
 /// <summary>
 /// The adapter's entire hardware surface. Implementations must target address 0x68 only and must reject
-/// anything other than a 32-byte block write to a pair command or the 0x01FF apply word.
+/// anything other than a 32-byte block write to a pair command, the 0x01FF apply word, or the 0x30 firmware read.
 /// </summary>
 public interface IFusion2Bus
 {
     IDisposable Acquire();
+    /// <summary>The only read: Block Read of command 0x30 (4-byte firmware version). Caller holds the lease.</summary>
+    uint ReadFirmwareVersion();
     void WritePair(byte command, ReadOnlySpan<byte> payload32);
     void Apply();
 }

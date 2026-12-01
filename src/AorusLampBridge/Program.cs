@@ -21,6 +21,7 @@ internal static class Cli
             {
                 "doctor" => Doctor(log, args[1..]),
                 "test-zone" => TestZone(log, args[1..]),
+                "fwversion" => FwVersion(log, args[1..]),
                 "inventory" => args.Length == 1 ? Inventory.Run(log) : UsageError(log, "inventory takes no options."),
                 _ => UsageError(log, $"Unknown command \"{args[0]}\"."),
             };
@@ -45,8 +46,14 @@ internal static class Cli
               (Application event log), its registry keys and build, optional RGB Fusion text logs, and any
               ITE USB lighting controller. Never loads PawnIO or touches the SMBus.
 
+          AorusLampBridge fwversion [--module PATH] [--pawnio PATH]
+              Runs every doctor check, then sends ONE SMBus transaction: a 4-byte Block Read of
+              command 0x30 at 0x68 (the IT8295 firmware version RGB Fusion reads at every start).
+              Reports whether the variant gate would allow writes. Writes nothing.
+
           AorusLampBridge test-zone --division N --color RRGGBB [--yes] [--module PATH] [--pawnio PATH]
-              Re-runs every doctor check, then writes ONE static colour to division N (0-9).
+              Re-runs every doctor check and reads the firmware version (variant gate), then writes ONE
+              static colour to division N (0-9).
               Because the controller stores divisions in pairs and cannot be read back, the pair
               partner (N xor 1) is written as static black (off). Requires typing WRITE unless --yes.
 
@@ -88,9 +95,9 @@ internal static class Cli
     private static int Doctor(Log log, string[] args)
     {
         Options o = ParseOptions(args);
-        (bool ok, PawnIoBus? bus) = RunChecks(log, o, keepBus: false);
+        (bool ok, PawnIoBus? bus, _) = RunChecks(log, o, keepBus: false);
         bus?.Dispose();
-        log.Info(ok ? "RESULT: all checks passed. No SMBus transactions were sent."
+        log.Info(ok ? "RESULT: all checks passed (IT8295 firmware version not read; fwversion/test-zone read it). No SMBus transactions were sent."
                     : "RESULT: refused. See the failed checks above. No SMBus transactions were sent.");
         return ok ? ExitOk : ExitRefused;
     }
@@ -102,7 +109,7 @@ internal static class Cli
         int division = o.Division.Value;
         Rgb color = o.Color.Value;
 
-        (bool ok, PawnIoBus? bus) = RunChecks(log, o, keepBus: true);
+        (bool ok, PawnIoBus? bus, CheckContext ctx) = RunChecks(log, o, keepBus: true);
         if (!ok || bus is null)
         {
             bus?.Dispose();
@@ -111,6 +118,7 @@ internal static class Cli
         }
         using (bus)
         {
+            if (!ReadFirmwareAndGate(log, bus, ctx)) { log.Info("RESULT: refused before any SMBus write."); return ExitRefused; }
             int partner = Fusion2Protocol.PartnerOf(division);
             (byte command, byte[] payload) = Fusion2Protocol.BuildStaticPair(division, color, Rgb.Black);
             log.Info($"Planned write: division {division} static #{color}, partner division {partner} static #000000 (off).");
@@ -138,8 +146,48 @@ internal static class Cli
         }
     }
 
+    private sealed record CheckContext(ProtocolVariant Variant, LedIds? Ids);
+
+    private static int FwVersion(Log log, string[] args)
+    {
+        Options o = ParseOptions(args);
+        (bool ok, PawnIoBus? bus, CheckContext ctx) = RunChecks(log, o, keepBus: true);
+        if (!ok || bus is null)
+        {
+            bus?.Dispose();
+            log.Info("RESULT: refused before any SMBus transaction.");
+            return ExitRefused;
+        }
+        using (bus)
+        {
+            bool allowed = ReadFirmwareAndGate(log, bus, ctx);
+            log.Info(allowed ? "RESULT: firmware read; the variant gate would allow test-zone. Nothing was written."
+                             : "RESULT: firmware read attempted; the variant gate refuses writes. Nothing was written.");
+            return allowed ? ExitOk : ExitRefused;
+        }
+    }
+
+    /// <summary>One Block Read of 0x30 under the shared mutex, then the full variant gate with the firmware required.</summary>
+    private static bool ReadFirmwareAndGate(Log log, PawnIoBus bus, CheckContext ctx)
+    {
+        uint? fw = null;
+        if (!CheckCompetitors(log)) return false;
+        try
+        {
+            using (bus.Acquire()) fw = bus.ReadFirmwareVersion();
+            log.Check(true, "IT8295 firmware", $"0x{fw:X8} ({Fusion2Protocol.DescribeFirmware(fw.Value)}) via Block Read cmd 0x30 at 0x68");
+        }
+        catch (Exception ex)
+        {
+            log.Check(false, "IT8295 firmware", $"Block Read cmd 0x30 at 0x68 failed: {ex.Message}");
+        }
+        GuardResult gate = VariantGate.Evaluate(ctx.Variant, ctx.Ids, fw, firmwareRequired: true);
+        log.Check(gate.Allowed, "Variant gate", gate.Allowed ? $"{ctx.Variant}, IT8295 path confirmed, firmware recognised" : string.Join(" ", gate.Reasons));
+        return gate.Allowed;
+    }
+
     /// <summary>Every gate, in order. Fails closed: any exception during a check is a refusal.</summary>
-    private static (bool Ok, PawnIoBus? Bus) RunChecks(Log log, Options o, bool keepBus)
+    private static (bool Ok, PawnIoBus? Bus, CheckContext Ctx) RunChecks(Log log, Options o, bool keepBus)
     {
         bool ok = true;
         log.Info($"AorusLampBridge {typeof(Cli).Assembly.GetName().Version} on {Environment.OSVersion.VersionString}, {Environment.MachineName}");
@@ -160,6 +208,15 @@ internal static class Cli
         log.Check(guard.Allowed, "Board/BIOS gate", guard.Allowed ? $"exactly \"{BoardGuard.RequiredProduct}\", supported BIOS" : string.Join(" ", guard.Reasons));
         ok &= guard.Allowed;
 
+        // 2b. Controller evidence RGB Fusion already recorded (read-only).
+        LedIds? ids = null;
+        try { ids = Inventory.ReadLoggedIds(log); } catch (Exception ex) { log.Info($"Could not read RGB Fusion's logged LED IDs: {ex.Message}"); }
+        if (ids is not null) log.Info($"RGB Fusion LED IDs: {ids} -> {RgbFusionPath.PredictForB450(ids).Path}");
+        var ctx = new CheckContext(variant, ids);
+        GuardResult pre = VariantGate.Evaluate(variant, ids, firmware: null, firmwareRequired: false);
+        log.Check(pre.Allowed, "Variant evidence", pre.Allowed ? "BIOS and logged LED IDs consistent with the IT8295 path (firmware checked before any write)" : string.Join(" ", pre.Reasons));
+        ok &= pre.Allowed;
+
         // 3. Competing RGB software.
         ok &= CheckCompetitors(log);
 
@@ -168,7 +225,7 @@ internal static class Cli
         if (!BoardGuard.IsRequiredBoard(id) || !admin)
         {
             log.Check(false, "PawnIO", "skipped because the elevation or board identity gate failed");
-            return (false, null);
+            return (false, null, ctx);
         }
 
         // 4. PawnIO: verify module hash, open, load, identify the SMBus controller (PCI config reads only).
@@ -183,7 +240,7 @@ internal static class Cli
         {
             log.Check(false, "PawnIO", ex.Message);
             bus?.Dispose();
-            return (false, null);
+            return (false, null, ctx);
         }
 
         // 5. Shared SMBus mutex: acquire and release once, without any bus transaction.
@@ -203,7 +260,7 @@ internal static class Cli
         }
 
         if (!ok || !keepBus) { bus.Dispose(); bus = null; }
-        return (ok, bus);
+        return (ok, bus, ctx);
     }
 
     private static bool CheckCompetitors(Log log)

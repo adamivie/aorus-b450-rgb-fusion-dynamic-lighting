@@ -32,8 +32,8 @@ public sealed record PawnIoIdentity(ushort SmbusIoBase, ushort VendorId, ushort 
 /// <summary>
 /// Hardware backend: installed PawnIOLib + the official signed SmbusPIIX4 module.
 /// Hard-wired to 7-bit address 0x68 on FCH SMBus port 0. Construction performs no SMBus transaction;
-/// only <see cref="WritePair"/> and <see cref="Apply"/> touch the bus, and both validate their arguments
-/// against the Fusion 2 protocol before anything is sent. There is no read, quick-command or scan path.
+/// only <see cref="WritePair"/>, <see cref="Apply"/> and <see cref="ReadFirmwareVersion"/> touch the bus, each with
+/// a fixed or validated command. There is no general read, quick-command or scan path.
 /// </summary>
 [SupportedOSPlatform("windows")]
 public sealed class PawnIoBus : IFusion2Bus, IDisposable
@@ -172,6 +172,12 @@ public sealed class PawnIoBus : IFusion2Bus, IDisposable
         if (payload32.Length != Fusion2Protocol.PairSize)
             throw new ArgumentException("Slot-pair payload must be exactly 32 bytes.", nameof(payload32));
         Execute("ioctl_smbus_xfer", PawnIoPacking.BlockWrite(Fusion2Protocol.SmbusAddress, command, payload32), 0);
+    }
+
+    public uint ReadFirmwareVersion()
+    {
+        ulong[] cells = Execute("ioctl_smbus_xfer", PawnIoPacking.BlockRead(Fusion2Protocol.SmbusAddress, Fusion2Protocol.FirmwareCommand), 5);
+        return Fusion2Protocol.ParseFirmware(PawnIoPacking.UnpackBlock(cells));
     }
 
     public void Apply() =>

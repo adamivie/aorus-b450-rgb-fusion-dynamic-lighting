@@ -125,6 +125,22 @@ internal static class Inventory
         return 0;
     }
 
+    /// <summary>The LED IDs RGB Fusion most recently logged, or null. Read-only (event log + optional text logs).</summary>
+    public static LedIds? ReadLoggedIds(Log log)
+    {
+        LedIds? ids = RgbFusionLogParser.LatestPair(ReadEvents(log).Select(e => e.Message));
+        if (ids is null)
+        {
+            string dir = FindInstallDir(out _);
+            foreach (string name in new[] { "eventlog.txt", "SMBCtrl_Log.txt" })
+            {
+                string p = Path.Combine(dir, name);
+                if (ids is null && File.Exists(p)) ids = RgbFusionLogParser.LatestPair(Enumerable.Reverse(ReadSharedLines(p)));
+            }
+        }
+        return ids;
+    }
+
     public sealed record EventRecordInfo(string Provider, string? Time, int EventId, string Message);
 
     private static List<EventRecordInfo> ReadEvents(Log log)

@@ -48,7 +48,7 @@ The only verified layout (Z370 AORUS Ultra Gaming) is: 0 CPU area, 1 DRAM, 2 acc
 7 / 8 digital headers. That is a different board and is **not** assumed here. Each division has to be lit
 one at a time on this board (planned step 2).
 
-## F60+ variant: **recognised, not implemented, refused**
+## F60+ variant (superseded: see the RGB Fusion findings below)
 
 [OpenRGB issue #1243](https://gitlab.com/CalcProgrammer1/OpenRGB/-/issues/1243) reports that BIOS F60 and
 later change the SMBus protocol on 400-series AORUS boards (B450 AORUS ELITE V2, X470 AORUS ULTRA GAMING-CF).
@@ -102,3 +102,11 @@ IT8295 firmware version. The F60 change reported in OpenRGB #1243 is therefore m
 (b) the IT8295 firmware differs (detectable through command 0x30);
 (c) the strip pin definition (0x19) changed, so colours or headers map differently.
 The `inventory` command answers (a) without touching hardware.
+
+## Target board evidence (B450 AORUS M, BIOS F68c)
+
+`inventory` on the target PC read RGB Fusion's own log: `LED ID v3 = 0x31030507`, `LED ID v4 = 0x08A0005F`
+(siv_pid 3, led_func_type 10). Per the table above, RGB Fusion therefore drives this board through the IT8295
+over SMBus with 10 slots and the 0x01FF word apply. That is the same command set the encoder already emits.
+F60+ writes are now allowed only through `VariantGate`, which requires those logged IDs and a recognised
+IT8295 firmware version read from command 0x30 immediately before writing.
