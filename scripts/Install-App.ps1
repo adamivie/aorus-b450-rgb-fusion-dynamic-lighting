@@ -8,8 +8,10 @@
   installed copy (all safety gates + firmware read; RGB Fusion must be closed), then creates and starts the task.
 #>
 [CmdletBinding()]
-param([string]$AppDir = (Join-Path (Split-Path -Parent $PSScriptRoot) 'artifacts\AorusLampBridge'))
+param([string]$AppDir)
 . (Join-Path $PSScriptRoot 'Common.ps1')
+# Windows PowerShell 5.1 does not populate $PSScriptRoot while parameter defaults are evaluated.
+if (-not $AppDir) { $AppDir = Join-Path $script:RepoRoot 'artifacts\AorusLampBridge' }
 Assert-Administrator
 if (-not (Test-Path -LiteralPath $script:DriverReceipt)) { throw 'The WinUHid driver is not installed (scripts\Install-Driver.ps1).' }
 if (Get-ScheduledTask -TaskName $script:TaskName -ErrorAction SilentlyContinue) { throw 'Already installed. Run scripts\Uninstall-App.ps1 first to reinstall.' }
