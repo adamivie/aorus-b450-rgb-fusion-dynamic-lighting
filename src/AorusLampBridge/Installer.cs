@@ -329,9 +329,12 @@ internal static class Installer
             for (int i = 0; i < 40 && (instance is null || Volatile.Read(ref gets) == 0); i++)
             {
                 Thread.Sleep(250);
-                instance ??= PresentDeviceIds().FirstOrDefault(s => s.Contains("VID_0000&PID_8295", StringComparison.OrdinalIgnoreCase));
+                instance ??= FindPresentDeviceByHardwareId("VID_0000&PID_8295");
             }
             log.Check(instance is not null, "PnP enumeration", instance is not null ? $"{instance} present" : "virtual HID device not present within 10 s");
+            if (instance is null)
+                foreach (string id in PresentDeviceIds().Where(i => i.StartsWith(@"HID\", StringComparison.OrdinalIgnoreCase)))
+                    log.Info($"  present HID device: {id} [{string.Join("; ", HardwareIds(id))}]");
             Thread.Sleep(1000);
             int g = Volatile.Read(ref gets), s = Volatile.Read(ref sets);
             // Windows only issues feature requests after the HID stack has enumerated the device and parsed the descriptor.
@@ -343,6 +346,26 @@ internal static class Installer
             log.Check(false, "WinUHid", ex.Message);
             return 1;
         }
+    }
+
+    /// <summary>
+    /// First present HID device whose hardware IDs contain <paramref name="fragment"/>. VHF names its children itself, so the
+    /// VID/PID is reliably in the hardware IDs, not necessarily in the instance path.
+    /// </summary>
+    private static string? FindPresentDeviceByHardwareId(string fragment) =>
+        PresentDeviceIds().Where(i => i.StartsWith(@"HID\", StringComparison.OrdinalIgnoreCase))
+            .FirstOrDefault(i => HardwareIds(i).Any(h => h.Contains(fragment, StringComparison.OrdinalIgnoreCase)));
+
+    private static List<string> HardwareIds(string instanceId)
+    {
+        const uint CM_DRP_HARDWAREID = 0x00000002;
+        if (CfgMgr.CM_Locate_DevNodeW(out uint devInst, instanceId, 0) != 0) return [];
+        uint length = 0;
+        CfgMgr.CM_Get_DevNode_Registry_PropertyW(devInst, CM_DRP_HARDWAREID, out _, null, ref length, 0);
+        if (length == 0 || length > 65536) return [];
+        byte[] buffer = new byte[length];
+        if (CfgMgr.CM_Get_DevNode_Registry_PropertyW(devInst, CM_DRP_HARDWAREID, out _, buffer, ref length, 0) != 0) return [];
+        return Encoding.Unicode.GetString(buffer, 0, (int)length).Split('\0', StringSplitOptions.RemoveEmptyEntries).ToList();
     }
 
     /// <summary>Instance IDs of all present devices (CM_Get_Device_ID_List with CM_GETIDLIST_FILTER_PRESENT).</summary>
@@ -407,6 +430,10 @@ internal static class Installer
     {
         [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
         public static extern int CM_Locate_DevNodeW(out uint devInst, string deviceId, uint flags);
+
+        [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
+        public static extern int CM_Get_DevNode_Registry_PropertyW(uint devInst, uint property, out uint regType,
+            [Out] byte[]? buffer, ref uint length, uint flags);
 
         [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
         public static extern int CM_Get_Device_ID_List_SizeW(out uint length, string? filter, uint flags);
