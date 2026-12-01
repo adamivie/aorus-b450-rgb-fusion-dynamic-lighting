@@ -10,6 +10,7 @@
     <SelfContained>true</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>AorusLampBridge</AssemblyName>
     <Version>0.1.0</Version>
     <Description>Windows Dynamic Lighting bridge for the Gigabyte B450 AORUS M (RGB Fusion 2 SMBus) - step 1 tool.</Description>

@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: MIT
+// Build-time shim replacing the WPP-generated WinUHid.tmh.
+// The pinned WDK NuGet package ships no tracewpp.exe, so the upstream driver is compiled with WPP tracing
+// compiled out. These are the only WPP macros WinUHid.c uses; their arguments are discarded unevaluated.
+#pragma once
+#define WPP_INIT_TRACING(...) ((void)0)
+#define WPP_CLEANUP(...) ((void)0)
+#define TraceEvents(...) ((void)0)

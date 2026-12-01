@@ -22,6 +22,9 @@ internal static class Cli
                 "doctor" => Doctor(log, args[1..]),
                 "test-zone" => TestZone(log, args[1..]),
                 "fwversion" => FwVersion(log, args[1..]),
+                "verify" => Verify(log, args[1..]),
+                "run" => args.Length == 1 ? Bridge.Run(log) : UsageError(log, "run takes no options."),
+                "stop" => args.Length == 1 ? Bridge.SignalStop(log) : UsageError(log, "stop takes no options."),
                 "inventory" => args.Length == 1 ? Inventory.Run(log) : UsageError(log, "inventory takes no options."),
                 _ => UsageError(log, $"Unknown command \"{args[0]}\"."),
             };
@@ -50,6 +53,18 @@ internal static class Cli
               Runs every doctor check, then sends ONE SMBus transaction: a 4-byte Block Read of
               command 0x30 at 0x68 (the IT8295 firmware version RGB Fusion reads at every start).
               Reports whether the variant gate would allow writes. Writes nothing.
+
+          AorusLampBridge verify
+              Runs every check and the firmware read, then records the evidence the bridge service needs
+              (%ProgramData%\AorusLampBridge\evidence.json) and a default config.json (D_LED1 only).
+              Re-run after any BIOS or RGB Fusion change. Writes nothing to the controller.
+
+          AorusLampBridge run
+              The Dynamic Lighting bridge (normally started by the SYSTEM scheduled task). Presents a virtual
+              HID LampArray through WinUHid and writes Windows' frames to the IT8295. Same gates as above.
+
+          AorusLampBridge stop
+              Asks a running bridge to stop.
 
           AorusLampBridge test-zone --division N --color RRGGBB [--yes] [--module PATH] [--pawnio PATH]
               Re-runs every doctor check and reads the firmware version (variant gate), then writes ONE
@@ -118,7 +133,7 @@ internal static class Cli
         }
         using (bus)
         {
-            if (!ReadFirmwareAndGate(log, bus, ctx)) { log.Info("RESULT: refused before any SMBus write."); return ExitRefused; }
+            if (ReadFirmwareAndGate(log, bus, ctx) is null) { log.Info("RESULT: refused before any SMBus write."); return ExitRefused; }
             int partner = Fusion2Protocol.PartnerOf(division);
             (byte command, byte[] payload) = Fusion2Protocol.BuildStaticPair(division, color, Rgb.Black);
             log.Info($"Planned write: division {division} static #{color}, partner division {partner} static #000000 (off).");
@@ -146,7 +161,33 @@ internal static class Cli
         }
     }
 
-    private sealed record CheckContext(ProtocolVariant Variant, LedIds? Ids);
+    private sealed record CheckContext(ProtocolVariant Variant, LedIds? Ids, SystemIdentity Identity);
+
+    private static int Verify(Log log, string[] args)
+    {
+        Options o = ParseOptions(args);
+        (bool ok, PawnIoBus? bus, CheckContext ctx) = RunChecks(log, o, keepBus: true);
+        if (!ok || bus is null) { bus?.Dispose(); log.Info("RESULT: refused; no evidence written."); return ExitRefused; }
+        using (bus)
+        {
+            uint? fw = ReadFirmwareAndGate(log, bus, ctx);
+            if (fw is null) { log.Info("RESULT: refused; no evidence written."); return ExitRefused; }
+            if (ctx.Ids is null) { log.Info("RESULT: refused; RGB Fusion's logged LED IDs are required to record evidence."); return ExitRefused; }
+            Bridge.EnsureProtectedDataDir();
+            var evidence = new VariantEvidence(ctx.Identity.BiosVersion!, ctx.Ids.V3, ctx.Ids.V4, fw.Value, DateTimeOffset.Now);
+            Bridge.WriteProtected(Bridge.EvidencePath, evidence.Serialize());
+            log.Info($"Evidence written: {Bridge.EvidencePath}");
+            if (!File.Exists(Bridge.ConfigPath))
+            {
+                Bridge.WriteProtected(Bridge.ConfigPath, new BridgeConfig().Serialize());
+                log.Info($"Default configuration written: {Bridge.ConfigPath} (D_LED1 = division 7)");
+            }
+            LampArrayLayout layout = Bridge.LoadConfig().ToLayout();
+            log.Info($"Configuration valid: {string.Join(", ", layout.Lamps.Select(l => $"{l.Name} (division {l.Division})"))}");
+            log.Info("RESULT: verified. The bridge may run on this BIOS and IT8295 firmware.");
+            return ExitOk;
+        }
+    }
 
     private static int FwVersion(Log log, string[] args)
     {
@@ -160,7 +201,7 @@ internal static class Cli
         }
         using (bus)
         {
-            bool allowed = ReadFirmwareAndGate(log, bus, ctx);
+            bool allowed = ReadFirmwareAndGate(log, bus, ctx) is not null;
             log.Info(allowed ? "RESULT: firmware read; the variant gate would allow test-zone. Nothing was written."
                              : "RESULT: firmware read attempted; the variant gate refuses writes. Nothing was written.");
             return allowed ? ExitOk : ExitRefused;
@@ -168,10 +209,10 @@ internal static class Cli
     }
 
     /// <summary>One Block Read of 0x30 under the shared mutex, then the full variant gate with the firmware required.</summary>
-    private static bool ReadFirmwareAndGate(Log log, PawnIoBus bus, CheckContext ctx)
+    private static uint? ReadFirmwareAndGate(Log log, PawnIoBus bus, CheckContext ctx)
     {
         uint? fw = null;
-        if (!CheckCompetitors(log)) return false;
+        if (!CheckCompetitors(log)) return null;
         try
         {
             using (bus.Acquire()) fw = bus.ReadFirmwareVersion();
@@ -183,7 +224,7 @@ internal static class Cli
         }
         GuardResult gate = VariantGate.Evaluate(ctx.Variant, ctx.Ids, fw, firmwareRequired: true);
         log.Check(gate.Allowed, "Variant gate", gate.Allowed ? $"{ctx.Variant}, IT8295 path confirmed, firmware recognised" : string.Join(" ", gate.Reasons));
-        return gate.Allowed;
+        return gate.Allowed ? fw : null;
     }
 
     /// <summary>Every gate, in order. Fails closed: any exception during a check is a refusal.</summary>
@@ -212,7 +253,7 @@ internal static class Cli
         LedIds? ids = null;
         try { ids = Inventory.ReadLoggedIds(log); } catch (Exception ex) { log.Info($"Could not read RGB Fusion's logged LED IDs: {ex.Message}"); }
         if (ids is not null) log.Info($"RGB Fusion LED IDs: {ids} -> {RgbFusionPath.PredictForB450(ids).Path}");
-        var ctx = new CheckContext(variant, ids);
+        var ctx = new CheckContext(variant, ids, id);
         GuardResult pre = VariantGate.Evaluate(variant, ids, firmware: null, firmwareRequired: false);
         log.Check(pre.Allowed, "Variant evidence", pre.Allowed ? "BIOS and logged LED IDs consistent with the IT8295 path (firmware checked before any write)" : string.Join(" ", pre.Reasons));
         ok &= pre.Allowed;
@@ -295,6 +336,9 @@ internal sealed class Log : IDisposable
         {
             string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "AorusLampBridge", "logs");
             Directory.CreateDirectory(dir);
+            // Keep the 60 most recent logs (the service writes one per start).
+            foreach (var old in new DirectoryInfo(dir).GetFiles("*.log").OrderByDescending(f => f.LastWriteTimeUtc).Skip(59))
+                try { old.Delete(); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             string path = Path.Combine(dir, $"{DateTime.Now:yyyyMMdd-HHmmss}-{string.Concat(command.Where(char.IsLetterOrDigit))}.log");
             var log = new Log(new StreamWriter(path, append: false) { AutoFlush = true }, path);
             log.Info($"Log file: {path}");
