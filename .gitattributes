@@ -1,0 +1,7 @@
+# Keep files byte-for-byte as committed where line endings or encoding matter.
+*.cmd -text
+*.ps1 -text
+*.iss -text
+*.inf binary
+*.bin binary
+third_party/** -text

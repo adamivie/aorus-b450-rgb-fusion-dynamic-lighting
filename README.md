@@ -1,5 +1,8 @@
 # Windows Dynamic Lighting for the Gigabyte B450 AORUS M
 
+[![build](https://github.com/adamivie/aorus-b450-rgb-fusion-dynamic-lighting/actions/workflows/build.yml/badge.svg)](https://github.com/adamivie/aorus-b450-rgb-fusion-dynamic-lighting/actions/workflows/build.yml)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 Control the RGB of a **Gigabyte B450 AORUS M** motherboard from **Windows 11 Settings → Personalization → Dynamic
 Lighting**, with no RGB Fusion running in the background. Pick a colour or an effect (Rainbow, Wave, Breathing…)
 the same way you would for a Dynamic Lighting keyboard or mouse. Games and apps that support Dynamic Lighting can
@@ -47,6 +50,26 @@ driver, its certificate and the startup task, and turns RGB Fusion's autostart b
 **After a BIOS update**, run the installer again so it can re-verify the controller. Until then the bridge
 refuses to start.
 
+## Tray icon and command line
+
+The optional **tray icon** shows a dot in the current lamp colour, ringed green when running and amber when paused.
+Right-click it to:
+- see the status;
+- pause or resume lighting;
+- choose what the lamps show when Dynamic Lighting is off (keep the last colour, or turn off);
+- open Dynamic Lighting settings or the log folder;
+- copy a status report for a bug report.
+
+The same controls are available from a terminal, with no administrator rights needed:
+
+```bat
+"C:\Program Files\AorusLampBridge\AorusLampBridge.exe" status
+"C:\Program Files\AorusLampBridge\AorusLampBridge.exe" pause
+"C:\Program Files\AorusLampBridge\AorusLampBridge.exe" resume
+"C:\Program Files\AorusLampBridge\AorusLampBridge.exe" set-release off      (or: hold, or a colour like 0040FF)
+"C:\Program Files\AorusLampBridge\AorusLampBridge.exe" status --json        (machine-readable, for scripts and agents)
+```
+
 ## Safety
 
 Writing to the wrong device on a motherboard's SMBus can cause real trouble, so the bridge is deliberately
@@ -71,6 +94,18 @@ strict:
 | The device is missing from Dynamic Lighting | Reboot once. Check that the **AorusLampBridge** task is running in Task Scheduler. |
 | Installer says the board isn't supported | It is exactly B450 AORUS M only, by design. |
 | Lights stopped after a BIOS update | Run the installer again (it re-verifies the controller). |
+
+## Using OpenRGB on BIOS F60+?
+
+OpenRGB's RGB Fusion 2 SMBus support broke for some boards from BIOS F60
+([#1243](https://gitlab.com/CalcProgrammer1/OpenRGB/-/issues/1243)). Our findings, including how RGB Fusion decides
+which controller a board has, are in [docs/openrgb-1243.md](docs/openrgb-1243.md). If you have an affected board,
+the read-only data described there would help fix it.
+
+## Contributing
+
+Bug reports, zone mappings and docs are very welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Coding agents: see
+[AGENTS.md](AGENTS.md). Report security issues privately ([SECURITY.md](SECURITY.md)).
 
 ## How it works
 

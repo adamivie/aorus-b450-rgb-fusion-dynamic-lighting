@@ -13,7 +13,8 @@ Repository layout:
 | Path | Contents |
 |---|---|
 | `src/AorusLampBridge.Core` | Platform-neutral logic: protocol encoder, safety gates, LampArray, autostart, install model (unit-tested) |
-| `src/AorusLampBridge` | Windows app: PawnIO backend, WinUHid transport, bridge service, installer back end |
+| `src/AorusLampBridge` | Windows app: PawnIO backend, WinUHid transport, bridge service, installer back end, CLI |
+| `src/AorusLampBridge.Tray` | Tray app (WinForms, Windows-only build); control pipe client |
 | `tests/AorusLampBridge.Tests` | xUnit tests (run on Linux and Windows) |
 | `third_party/WinUHid` | Unmodified WinUHid source at a pinned commit |
 | `native/` | WPP shim for the driver build; `AorusDeviceSetup` helper |
@@ -109,6 +110,7 @@ Logs: `%ProgramData%\AorusLampBridge\logs`.
 | `test-zone --division N --color RRGGBB` | firmware read, one pair write + apply, after typing `WRITE` |
 | `run` | the bridge service |
 | `stop [--wait]` | signals a running bridge |
+| `status` / `pause` / `resume` / `set-release <hold\|off\|RRGGBB>` `[--json]` | none (control pipe to the running bridge; no elevation) |
 | `preflight` | none (OS, exact board, PawnIO present) |
 | `installer-install --package D [--disable-competitor-startup]` | driver install, `verify`, startup task |
 | `installer-uninstall [--purge]` | none on the SMBus; restores autostart, removes task and driver |
