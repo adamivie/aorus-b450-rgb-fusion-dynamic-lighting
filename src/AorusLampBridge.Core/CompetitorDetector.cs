@@ -50,6 +50,9 @@ public static class CompetitorDetector
         return found;
     }
 
+    /// <summary>True when an executable name or path belongs to one of the competing RGB applications.</summary>
+    public static bool Matches(string name, string? path) => Match(name, path) is not null;
+
     private static Rule? Match(string name, string? path)
     {
         string stem = name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? name[..^4] : name;

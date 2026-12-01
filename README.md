@@ -77,7 +77,11 @@ Then choose effects in Settings → Personalization → **Dynamic Lighting**.
 
 **Reboots:** the driver device and the startup task persist, so the bridge comes back on its own after every
 boot. Two things stop it from working:
-- RGB Fusion starting with Windows. The bridge pauses while it runs; disable its startup entry (Status shows it).
+- RGB Fusion starting with Windows. The bridge pauses while it runs. The installer (checkbox, on by default) and
+  `Setup.cmd` disable competing RGB software's autostart everywhere it can live: Run keys and Startup folders
+  (via Task Manager's StartupApproved flags, so it shows as Disabled there), scheduled tasks, and services
+  (set to Manual). Changes are recorded in `%ProgramData%\AorusLampBridge\startup-changes.json` and undone on
+  uninstall; `AorusLampBridge.exe startup-scan | startup-disable | startup-restore` does the same by hand.
 - A BIOS update. The bridge refuses to run on a BIOS it has no evidence for; run `Setup.cmd` again.
 
 The individual steps are also available as `scripts\Build-Native.ps1`, `Sign-Driver.ps1`,

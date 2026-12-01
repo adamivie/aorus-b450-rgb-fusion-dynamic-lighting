@@ -3,8 +3,10 @@ AorusLampBridge connects Windows Dynamic Lighting to the RGB Fusion 2 controller
 Before you continue:
 
   * PawnIO must be installed (https://pawnio.eu).
-  * Close RGB Fusion, GIGABYTE Control Center, OpenRGB and SignalRGB. Setup can close them for you.
-    Afterwards, disable RGB Fusion's own startup: the bridge pauses whenever it is running.
+  * Close RGB Fusion, GIGABYTE Control Center, OpenRGB and SignalRGB. Setup can close them for you, and
+    (recommended, on by default) stop them from starting with Windows: the bridge pauses whenever they run.
+    That covers Run keys and Startup folders (Task Manager's own on/off flag), scheduled tasks, and services
+    (set to Manual). Every change is recorded and undone when AorusLampBridge is uninstalled.
 
 Safety:
 

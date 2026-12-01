@@ -27,7 +27,10 @@ internal static class Cli
                 "stop" => args.Length == 1 ? Bridge.SignalStop(log)
                         : args is [_, "--wait"] ? StopAndWait(log) : UsageError(log, "stop takes only --wait."),
                 "preflight" => Installer.Preflight(log),
-                "installer-install" => Installer.InstallAll(log, PackageArg(args)),
+                "installer-install" => Installer.InstallAll(log, PackageArg(args), args.Contains("--disable-competitor-startup")),
+                "startup-scan" => StartupControl.Scan(log),
+                "startup-disable" => StartupControl.Disable(log),
+                "startup-restore" => StartupControl.Restore(log),
                 "installer-uninstall" => Installer.UninstallAll(log, purge: args.Contains("--purge")),
                 "install-driver" => Installer.EnsureDriver(log, PackageArg(args)),
                 "uninstall-driver" => Installer.RemoveDriver(log),
@@ -78,8 +81,15 @@ internal static class Cli
 
         Installer back end (used by AorusLampBridge-Setup.exe; elevated):
           preflight                       Windows 11 x64, exact board, PawnIO present. No hardware access.
-          installer-install --package D   Driver (from the signed package in D), verify, startup task.
-          installer-uninstall [--purge]   Stop, remove task and driver (--purge: also settings/evidence).
+          installer-install --package D [--disable-competitor-startup]
+                                          Driver (from the signed package in D), verify, startup task;
+                                          optionally disable competing RGB software's autostart.
+          installer-uninstall [--purge]   Restore autostart changes, stop, remove task and driver
+                                          (--purge: also settings/evidence).
+          startup-scan | startup-disable | startup-restore
+                                          Competing RGB software in Run keys, Startup folders, scheduled tasks
+                                          and services: list / disable reversibly (Task Manager's flags,
+                                          task disable, service Manual) / undo recorded changes.
           install-driver --package D | uninstall-driver | install-task | uninstall-task
           close-competitors               Closes RGB Fusion / GCC / OpenRGB / SignalRGB processes.
           selftest-hid                    Presents the virtual LampArray briefly; no SMBus access.

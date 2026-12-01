@@ -41,6 +41,9 @@ RestartIfNeededByRun=no
 UninstallDisplayName=AorusLampBridge (Dynamic Lighting for B450 AORUS M)
 UninstallDisplayIcon={app}\AorusLampBridge.exe
 
+[Tasks]
+Name: "disablestartup"; Description: "Stop RGB Fusion / GIGABYTE Control Center / OpenRGB / SignalRGB from starting with Windows (recommended: the bridge pauses while they run; undone on uninstall)"
+
 [Files]
 ; Extracted on its own for the preflight check before anything is installed.
 Source: "{#Stage}\app\AorusLampBridge.exe"; Flags: dontcopy
@@ -140,6 +143,8 @@ var
 begin
   Exe := ExpandConstant('{app}\AorusLampBridge.exe');
   Params := 'installer-install --package "' + ExpandConstant('{app}\native') + '"';
+  if WizardIsTaskSelected('disablestartup') then
+    Params := Params + ' --disable-competitor-startup';
   Done := False;
   repeat
     WizardForm.StatusLabel.Caption := 'Installing the virtual lighting driver and verifying the RGB controller...';
@@ -200,7 +205,8 @@ begin
     Space + '- install the WinUHid virtual HID driver (locally signed; its certificate is added to' + NewLine +
     Space + '  the machine''s trusted roots and publishers; the signing key no longer exists)' + NewLine +
     Space + '- verify the board, BIOS variant and RGB controller (one firmware-version read)' + NewLine +
-    Space + '- start the bridge now and at every boot (scheduled task, runs as SYSTEM)' + NewLine + NewLine +
+    Space + '- start the bridge now and at every boot (scheduled task, runs as SYSTEM)' + NewLine +
+    MemoTasksInfo + NewLine + NewLine +
     'Secure Boot, memory integrity and driver test-signing are not changed.';
 end;
 

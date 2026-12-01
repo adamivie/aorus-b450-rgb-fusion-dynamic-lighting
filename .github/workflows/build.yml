@@ -60,6 +60,71 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "uninstall-driver failed: $LASTEXITCODE" }
           if ($selftest -ne 0) { throw "selftest-hid failed: $selftest" }
 
+      - name: Autostart control test (fake RGB Fusion entries; no SMBus)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Join-Path $env:RUNNER_TEMP 'selftest\AorusLampBridge.exe'
+          $fusion = 'C:\Program Files (x86)\GIGABYTE\RGBFusion\RGBFusion.exe'
+          $approved = 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved'
+          $runLM = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'
+          $runLM32 = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run'
+          $runCU = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          $lnk = Join-Path ([Environment]::GetFolderPath('CommonStartup')) 'ALB_RGBFusion.lnk'
+          function Approved([string]$Hive, [string]$Sub, [string]$Name) {
+            $k = Get-Item -LiteralPath "$Hive\$approved\$Sub" -ErrorAction SilentlyContinue
+            if ($k) { $k.GetValue($Name) } else { $null }
+          }
+          function Assert-Disabled([string]$Hive, [string]$Sub, [string]$Name) {
+            $v = Approved $Hive $Sub $Name
+            if (-not $v -or $v[0] -ne 3) { throw "$Hive $Sub $Name was not disabled" }
+          }
+          function TaskEnabled { $x = [xml]((schtasks /Query /TN ALB_RGBFusionTask /XML) -join "`n"); "$($x.Task.Settings.Enabled)" -ne 'false' }
+          function SvcMode { (Get-CimInstance Win32_Service -Filter "Name='ALB_RGBFusionSvc'").StartMode }
+
+          New-ItemProperty $runLM -Name ALB_Fusion -Value "`"$fusion`" /min" -Force | Out-Null
+          New-ItemProperty $runLM32 -Name ALB_GCC -Value 'C:\Program Files\GIGABYTE\Control Center\GigabyteControlCenter.exe' -Force | Out-Null
+          New-ItemProperty $runCU -Name ALB_OpenRGB -Value 'C:\Tools\OpenRGB\OpenRGB.exe --startminimized' -Force | Out-Null
+          New-ItemProperty $runCU -Name ALB_Unrelated -Value 'C:\Windows\System32\notepad.exe' -Force | Out-Null
+          $shell = New-Object -ComObject WScript.Shell
+          $link = $shell.CreateShortcut($lnk); $link.TargetPath = $fusion; $link.Save()
+          schtasks /Create /TN ALB_RGBFusionTask /TR "`"$fusion`"" /SC ONSTART /RU SYSTEM /F | Out-Null
+          sc.exe create ALB_RGBFusionSvc binPath= "`"C:\Program Files (x86)\GIGABYTE\RGBFusion\GvLedServices.exe`"" start= auto | Out-Null
+          try {
+            & $exe startup-scan
+            & $exe startup-disable
+            if ($LASTEXITCODE -ne 0) { throw "startup-disable failed: $LASTEXITCODE" }
+            Assert-Disabled 'HKLM:' 'Run' 'ALB_Fusion'
+            Assert-Disabled 'HKLM:' 'Run32' 'ALB_GCC'
+            Assert-Disabled 'HKCU:' 'Run' 'ALB_OpenRGB'
+            Assert-Disabled 'HKLM:' 'StartupFolder' 'ALB_RGBFusion.lnk'
+            if (Approved 'HKCU:' 'Run' 'ALB_Unrelated') { throw 'An unrelated Run entry was touched' }
+            if (TaskEnabled) { throw 'Scheduled task was not disabled' }
+            if ((SvcMode) -ne 'Manual') { throw "Service start mode is $(SvcMode), expected Manual" }
+            Write-Host 'Disable: all fake competitor entries disabled; unrelated entry untouched.'
+
+            & $exe startup-restore
+            if ($LASTEXITCODE -ne 0) { throw "startup-restore failed: $LASTEXITCODE" }
+            foreach ($c in @(@('HKLM:', 'Run', 'ALB_Fusion'), @('HKLM:', 'Run32', 'ALB_GCC'), @('HKCU:', 'Run', 'ALB_OpenRGB'), @('HKLM:', 'StartupFolder', 'ALB_RGBFusion.lnk'))) {
+              if (Approved $c[0] $c[1] $c[2]) { throw "$($c -join ' ') was not restored" }
+            }
+            if (-not (TaskEnabled)) { throw 'Scheduled task was not re-enabled' }
+            if ((SvcMode) -ne 'Auto') { throw "Service start mode is $(SvcMode), expected Auto" }
+            if (Test-Path "$env:ProgramData\AorusLampBridge\startup-changes.json") { throw 'Receipt was not removed after restore' }
+            Write-Host 'Restore: every entry back to its original state.'
+          }
+          finally {
+            foreach ($p in @(@($runLM, 'ALB_Fusion'), @($runLM32, 'ALB_GCC'), @($runCU, 'ALB_OpenRGB'), @($runCU, 'ALB_Unrelated'))) {
+              Remove-ItemProperty -Path $p[0] -Name $p[1] -ErrorAction SilentlyContinue
+            }
+            foreach ($c in @(@('HKLM:', 'Run', 'ALB_Fusion'), @('HKLM:', 'Run32', 'ALB_GCC'), @('HKCU:', 'Run', 'ALB_OpenRGB'), @('HKLM:', 'StartupFolder', 'ALB_RGBFusion.lnk'))) {
+              Remove-ItemProperty -Path "$($c[0])\$approved\$($c[1])" -Name $c[2] -ErrorAction SilentlyContinue
+            }
+            Remove-Item -LiteralPath $lnk -ErrorAction SilentlyContinue
+            schtasks /Delete /TN ALB_RGBFusionTask /F 2>$null | Out-Null
+            sc.exe delete ALB_RGBFusionSvc | Out-Null
+          }
+
       - name: Show bridge logs
         if: always()
         shell: powershell

@@ -44,7 +44,7 @@ internal static class Installer
 
     // ------------------------------------------------------------------ full install / uninstall
 
-    public static int InstallAll(Log log, string packageDir)
+    public static int InstallAll(Log log, string packageDir, bool disableCompetitorStartup = false)
     {
         if (!IsElevated()) { log.Check(false, "Elevation", "administrator rights required"); return InstallerExit.NotElevated; }
         int pre = Preflight(log);
@@ -54,6 +54,8 @@ internal static class Installer
         int driver = EnsureDriver(log, packageDir);
         if (driver != InstallerExit.Ok && driver != InstallerExit.RebootRequired) return driver;
 
+        if (disableCompetitorStartup && StartupControl.Disable(log) != 0)
+            log.Info("Some competing autostart entries could not be disabled (see above); continuing.");
         if (CompetitorsRunning(log)) return InstallerExit.CompetitorRunning;
         int verify = Cli.VerifyForInstaller(log);
         if (verify != 0) return InstallerExit.VerifyRefused;
@@ -66,6 +68,7 @@ internal static class Installer
     public static int UninstallAll(Log log, bool purge)
     {
         if (!IsElevated()) { log.Check(false, "Elevation", "administrator rights required"); return InstallerExit.NotElevated; }
+        if (StartupControl.Restore(log) != 0) log.Info("Some autostart changes could not be restored (see above).");
         StopBridge(log, TimeSpan.FromSeconds(30));   // graceful first; schtasks /End would terminate it
         DeleteTask(log);
         int driver = RemoveDriver(log);
