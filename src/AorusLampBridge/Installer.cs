@@ -325,16 +325,18 @@ internal static class Installer
                 r => { Interlocked.Increment(ref sets); return device.SetFeature(r); },
                 ex => log.Error($"HID callback: {ex.Message}"));
             log.Check(true, "WinUHid", $"driver interface v{transport.DriverInterfaceVersion}; virtual LampArray created");
-            bool seen = false;
-            for (int i = 0; i < 20 && !seen; i++)
+            string? instance = null;
+            for (int i = 0; i < 40 && (instance is null || Volatile.Read(ref gets) == 0); i++)
             {
-                Thread.Sleep(500);
-                seen = PresentHidInstances().Any(s => s.Contains("VID_0000&PID_8295", StringComparison.OrdinalIgnoreCase));
+                Thread.Sleep(250);
+                instance ??= PresentDeviceIds().FirstOrDefault(s => s.Contains("VID_0000&PID_8295", StringComparison.OrdinalIgnoreCase));
             }
-            log.Check(seen, "PnP enumeration", seen ? "HID\\VID_0000&PID_8295 present" : "virtual HID device not enumerated within 10 s");
-            Thread.Sleep(2000);
-            log.Info($"Feature requests from Windows: {gets} GET, {sets} SET");
-            return seen ? 0 : 1;
+            log.Check(instance is not null, "PnP enumeration", instance is not null ? $"{instance} present" : "virtual HID device not present within 10 s");
+            Thread.Sleep(1000);
+            int g = Volatile.Read(ref gets), s = Volatile.Read(ref sets);
+            // Windows only issues feature requests after the HID stack has enumerated the device and parsed the descriptor.
+            log.Check(g > 0, "LampArray attributes", $"Windows sent {g} GET and {s} SET feature requests");
+            return instance is not null && g > 0 ? 0 : 1;
         }
         catch (Exception ex)
         {
@@ -343,10 +345,20 @@ internal static class Installer
         }
     }
 
-    private static IEnumerable<string> PresentHidInstances()
+    /// <summary>Instance IDs of all present devices (CM_Get_Device_ID_List with CM_GETIDLIST_FILTER_PRESENT).</summary>
+    private static List<string> PresentDeviceIds()
     {
-        (int code, List<string> output) = RunProcess("pnputil.exe", ["/enum-devices", "/connected", "/class", "HIDClass"]);
-        return code == 0 ? output.Where(l => l.Contains("HID\\", StringComparison.OrdinalIgnoreCase)) : [];
+        const uint FilterPresent = 0x00000100;
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            if (CfgMgr.CM_Get_Device_ID_List_SizeW(out uint size, null, FilterPresent) != 0) return [];
+            char[] buffer = new char[size];
+            int cr = CfgMgr.CM_Get_Device_ID_ListW(null, buffer, size, FilterPresent);
+            if (cr == 0x1A) continue;   // CR_BUFFER_SMALL: devices arrived meanwhile; retry
+            if (cr != 0) return [];
+            return new string(buffer).Split('\0', StringSplitOptions.RemoveEmptyEntries).ToList();
+        }
+        return [];
     }
 
     // ------------------------------------------------------------------ helpers
@@ -395,6 +407,12 @@ internal static class Installer
     {
         [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
         public static extern int CM_Locate_DevNodeW(out uint devInst, string deviceId, uint flags);
+
+        [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
+        public static extern int CM_Get_Device_ID_List_SizeW(out uint length, string? filter, uint flags);
+
+        [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
+        public static extern int CM_Get_Device_ID_ListW(string? filter, [Out] char[] buffer, uint length, uint flags);
     }
 
     /// <summary>WinVerifyTrust (Authenticode) with revocation checks off and no UI.</summary>

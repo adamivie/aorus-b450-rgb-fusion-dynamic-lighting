@@ -15,9 +15,9 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 8.0.x
 
@@ -45,7 +45,6 @@ jobs:
 
       - name: Driver install + virtual LampArray self-test (no SMBus)
         id: selftest
-        continue-on-error: true
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
@@ -75,7 +74,7 @@ jobs:
         shell: powershell
         run: .\scripts\Build-Installer.ps1 -Version '${{ steps.version.outputs.value }}'
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: AorusLampBridge-Setup-${{ steps.version.outputs.value }}
           path: |
@@ -83,7 +82,7 @@ jobs:
             artifacts/installer/*.sha256
           if-no-files-found: error
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: native-package-${{ steps.version.outputs.value }}
           path: artifacts/native/
