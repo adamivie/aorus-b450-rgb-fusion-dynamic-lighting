@@ -27,8 +27,9 @@ try {
         Line 'WinUHid driver' $(if ($dev) { "$($dev.Status) ($($dev.InstanceId))" } else { 'recorded but device missing' }) ([bool]$dev -and $dev.Status -eq 'OK')
     } else { Line 'WinUHid driver' 'not installed' $false }
 
-    # VHF names the device itself; the VID/PID is in its hardware IDs, not necessarily its instance path.
-    $lamp = @(Get-PnpDevice -PresentOnly -Class HIDClass -ErrorAction SilentlyContinue | Where-Object { @($_.HardwareID) -match 'VID_0000&PID_8295' })
+    # VHF publishes no VID/PID: the virtual LampArray is HID\HID_DEVICE_SYSTEM_VHF with the LampArray usage (page 0x59, usage 1).
+    $lamp = @(Get-PnpDevice -PresentOnly -Class HIDClass -ErrorAction SilentlyContinue | Where-Object {
+        $ids = @($_.HardwareID); ($ids -contains 'HID\HID_DEVICE_SYSTEM_VHF') -and ($ids -contains 'HID_DEVICE_UP:0059_U:0001') })
     Line 'Virtual LampArray' $(if ($lamp.Count) { "present ($($lamp[0].FriendlyName))" } else { 'not present (bridge not running?)' }) ($lamp.Count -gt 0)
 
     $bios = (Get-CimInstance Win32_BIOS).SMBIOSBIOSVersion

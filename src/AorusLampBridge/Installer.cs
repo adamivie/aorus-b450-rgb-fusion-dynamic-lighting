@@ -329,7 +329,7 @@ internal static class Installer
             for (int i = 0; i < 40 && (instance is null || Volatile.Read(ref gets) == 0); i++)
             {
                 Thread.Sleep(250);
-                instance ??= FindPresentDeviceByHardwareId("VID_0000&PID_8295");
+                instance ??= FindPresentVirtualLampArray();
             }
             log.Check(instance is not null, "PnP enumeration", instance is not null ? $"{instance} present" : "virtual HID device not present within 10 s");
             if (instance is null)
@@ -349,12 +349,20 @@ internal static class Installer
     }
 
     /// <summary>
-    /// First present HID device whose hardware IDs contain <paramref name="fragment"/>. VHF names its children itself, so the
-    /// VID/PID is reliably in the hardware IDs, not necessarily in the instance path.
+    /// The present virtual LampArray. VHF does not publish a VID/PID for its children; it names them
+    /// HID\HID_DEVICE_SYSTEM_VHF\... and identifies them by top-level usage, so a LampArray carries the hardware ID
+    /// HID_DEVICE_UP:0059_U:0001 (Lighting and Illumination page, LampArray usage). Observed on Windows Server 2022.
     /// </summary>
-    private static string? FindPresentDeviceByHardwareId(string fragment) =>
+    internal const string VhfHardwareId = @"HID\HID_DEVICE_SYSTEM_VHF", LampArrayUsageId = "HID_DEVICE_UP:0059_U:0001";
+
+    private static string? FindPresentVirtualLampArray() =>
         PresentDeviceIds().Where(i => i.StartsWith(@"HID\", StringComparison.OrdinalIgnoreCase))
-            .FirstOrDefault(i => HardwareIds(i).Any(h => h.Contains(fragment, StringComparison.OrdinalIgnoreCase)));
+            .FirstOrDefault(i =>
+            {
+                List<string> ids = HardwareIds(i);
+                return ids.Any(h => h.Equals(VhfHardwareId, StringComparison.OrdinalIgnoreCase)) &&
+                       ids.Any(h => h.Equals(LampArrayUsageId, StringComparison.OrdinalIgnoreCase));
+            });
 
     private static List<string> HardwareIds(string instanceId)
     {
