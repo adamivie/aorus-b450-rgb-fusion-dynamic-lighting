@@ -70,9 +70,10 @@ function Confirm-KitLicense([string[]]$Dirs) {
     foreach ($d in $Dirs) {
         foreach ($spec in Get-ChildItem -LiteralPath $d -Filter '*.nuspec' -File) {
             [xml]$x = Get-Content -LiteralPath $spec.FullName -Raw
-            $m = $x.package.metadata
-            $ref = @($m.license, $m.licenseUrl) | Where-Object { $_ } | ForEach-Object { if ($_ -is [Xml.XmlElement]) { $_.InnerText } else { $_ } }
-            Write-Host "  $($m.id): $($ref -join ', ')"
+            # Namespace-agnostic and strict-mode safe: only elements that exist are returned.
+            $id = $x.SelectSingleNode("//*[local-name()='metadata']/*[local-name()='id']")
+            $refs = @($x.SelectNodes("//*[local-name()='metadata']/*[local-name()='license' or local-name()='licenseUrl']") | ForEach-Object { $_.InnerText.Trim() })
+            Write-Host "  $(if ($id) { $id.InnerText } else { $spec.Name }): $($refs -join ', ')"
         }
     }
     if (-not $AcceptMicrosoftKitLicense) {
