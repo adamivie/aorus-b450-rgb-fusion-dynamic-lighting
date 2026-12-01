@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security problem
+    url: https://github.com/adamivie/aorus-b450-rgb-fusion-dynamic-lighting/security/advisories/new
+    about: Report vulnerabilities privately, not as a public issue.
+  - name: How it works
+    url: https://github.com/adamivie/aorus-b450-rgb-fusion-dynamic-lighting/blob/main/docs/WRITEUP.md
+    about: Read the write-up before asking how something works.

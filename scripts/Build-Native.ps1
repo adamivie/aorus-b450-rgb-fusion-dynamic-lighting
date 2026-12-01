@@ -15,7 +15,9 @@
 [CmdletBinding()]
 param(
     # Accept the Microsoft Windows SDK / WDK license (shown in the extracted packages) without prompting.
-    [switch]$AcceptMicrosoftKitLicense
+    [switch]$AcceptMicrosoftKitLicense,
+    # Name Windows shows for the device (Device Manager and Settings > Dynamic Lighting).
+    [ValidatePattern('^[A-Za-z0-9 ().,_-]{3,64}$')][string]$DeviceName = 'AORUS RGB Fusion (B450 AORUS M)'
 )
 . (Join-Path $PSScriptRoot 'Common.ps1')
 
@@ -162,6 +164,11 @@ Invoke-Tool $link ($linkCommon + @('/SUBSYSTEM:CONSOLE', "/OUT:$($script:NativeO
 Write-Host 'Stamping INF'
 $inf = Join-Path $script:DriverOut 'WinUHidDriver.inf'
 Copy-Item -LiteralPath (Join-Path $drvSrc 'WinUHidDriver.inf') -Destination $inf
+# Brand the stamped copy only (the upstream INF in third_party stays unmodified). The INF is UTF-16.
+$infText = [IO.File]::ReadAllText($inf)
+$branded = [regex]::Replace($infText, '(?m)^(\s*DeviceName\s*=\s*)"WinUHid Virtual HID Enumerator"', ('${1}"' + $DeviceName + '"'))
+if ($branded -eq $infText) { throw 'Could not find the DeviceName string in WinUHidDriver.inf.' }
+[IO.File]::WriteAllText($inf, $branded, [Text.Encoding]::Unicode)
 $version = '1.0.' + (Get-Date -Format 'yyMM') + '.' + (Get-Date -Format 'ddHH')
 Invoke-Tool (Join-Path $wdk "c\bin\$kitInc\x64\stampinf.exe") @('-f', $inf, '-d', '*', '-a', 'amd64', '-u', '2.33.0', '-v', $version)
 

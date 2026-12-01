@@ -82,6 +82,14 @@ try {
     }
     & (Join-Path $PSScriptRoot 'Install-App.ps1')
 
+    $installedExe = Join-Path $script:InstallDir 'AorusLampBridge.exe'
+    Step 'RGB software that starts with Windows'
+    & $installedExe startup-scan
+    if (Ask 'Disable RGB Fusion / GCC / OpenRGB / SignalRGB autostart? (reversible; undone by Uninstall.cmd)') {
+        & $installedExe startup-disable
+        if ($LASTEXITCODE -ne 0) { Write-Warning 'Some entries could not be disabled; see the output above.' }
+    }
+
     Step 'Done'
     Write-Host 'The bridge starts automatically at every boot (SYSTEM task "AorusLampBridge").'
     Write-Host 'Choose effects in Settings > Personalization > Dynamic Lighting. Check health any time with Status.cmd.'

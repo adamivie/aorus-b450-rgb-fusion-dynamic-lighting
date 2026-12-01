@@ -1,0 +1,33 @@
+name: Zone mapping report
+description: You lit a division with test-zone and saw which LEDs changed. Helps add more lamps.
+labels: [zone-mapping]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Run from an elevated terminal, with RGB Fusion closed and the bridge stopped (`AorusLampBridge.exe stop --wait`):
+        `AorusLampBridge.exe test-zone --division N --color FF0000`. Note that division N's pair partner is turned off.
+  - type: input
+    id: division
+    attributes:
+      label: Division (0-9)
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What lit up, and in which colour?
+      description: e.g. "the LED strip on the 12 V RGB header turned red", or "nothing visible".
+    validations:
+      required: true
+  - type: input
+    id: bios
+    attributes:
+      label: BIOS version
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: test-zone output
+      render: text

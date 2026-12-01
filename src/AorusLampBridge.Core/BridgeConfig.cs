@@ -22,7 +22,7 @@ public sealed class BridgeConfig
     public List<LampEntry> Lamps { get; set; } = [new() { Division = 7, Name = "D_LED1", PositionMm = [105, 235, 225] }];
     /// <summary>Upper bound on controller writes per second (1-60).</summary>
     public int MaxUpdatesPerSecond { get; set; } = 30;
-    /// <summary>What the lamps show when Windows releases control or the bridge stops: "hold" or a colour "RRGGBB".</summary>
+    /// <summary>What the lamps show when Windows releases control or the bridge stops: "hold", "off" or a colour "RRGGBB".</summary>
     public string ReleaseBehavior { get; set; } = "hold";
 
     private static readonly JsonSerializerOptions Json = new()
@@ -40,8 +40,13 @@ public sealed class BridgeConfig
     public string Serialize() => JsonSerializer.Serialize(this, Json);
 
     /// <summary>Null = hold the last frame; otherwise the release colour.</summary>
-    public Rgb? ReleaseColor() =>
-        string.Equals(ReleaseBehavior, "hold", StringComparison.OrdinalIgnoreCase) ? null : Rgb.Parse(ReleaseBehavior);
+    public Rgb? ReleaseColor() => ParseRelease(ReleaseBehavior);
+
+    /// <summary>Null = hold the last frame; otherwise the colour to show. Throws FormatException for anything else.</summary>
+    public static Rgb? ParseRelease(string value) =>
+        value.Equals("hold", StringComparison.OrdinalIgnoreCase) ? null
+        : value.Equals("off", StringComparison.OrdinalIgnoreCase) ? Rgb.Black
+        : Rgb.Parse(value);
 
     public LampArrayLayout ToLayout()
     {

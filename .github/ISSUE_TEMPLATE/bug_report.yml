@@ -1,0 +1,37 @@
+name: Bug report
+description: Something doesn't work with the bridge, installer or tray.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: input
+    id: bios
+    attributes:
+      label: BIOS version
+      description: Shown in the installer log or by `AorusLampBridge.exe status`. For example F68c.
+    validations:
+      required: true
+  - type: textarea
+    id: status
+    attributes:
+      label: Status
+      description: Output of `AorusLampBridge.exe status --json`, or the tray's "Copy status for a bug report".
+      render: json
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: The newest log from C:\ProgramData\AorusLampBridge\logs (the -run.log, or the installer/command log that failed).
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: RGB Fusion, GIGABYTE Control Center, OpenRGB and SignalRGB were closed.
+        - label: My board is a Gigabyte B450 AORUS M.
+          required: true

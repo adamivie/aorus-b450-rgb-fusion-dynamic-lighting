@@ -27,7 +27,9 @@ try {
         Line 'WinUHid driver' $(if ($dev) { "$($dev.Status) ($($dev.InstanceId))" } else { 'recorded but device missing' }) ([bool]$dev -and $dev.Status -eq 'OK')
     } else { Line 'WinUHid driver' 'not installed' $false }
 
-    $lamp = @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -match 'VID_0000&PID_8295' })
+    # VHF publishes no VID/PID: the virtual LampArray is HID\HID_DEVICE_SYSTEM_VHF with the LampArray usage (page 0x59, usage 1).
+    $lamp = @(Get-PnpDevice -PresentOnly -Class HIDClass -ErrorAction SilentlyContinue | Where-Object {
+        $ids = @($_.HardwareID); ($ids -contains 'HID\HID_DEVICE_SYSTEM_VHF') -and ($ids -contains 'HID_DEVICE_UP:0059_U:0001') })
     Line 'Virtual LampArray' $(if ($lamp.Count) { "present ($($lamp[0].FriendlyName))" } else { 'not present (bridge not running?)' }) ($lamp.Count -gt 0)
 
     $bios = (Get-CimInstance Win32_BIOS).SMBIOSBIOSVersion
@@ -40,9 +42,13 @@ try {
 
     $rgb = @(Get-CimInstance Win32_Process | Where-Object { "$($_.ExecutablePath)" -match '(?i)\\GIGABYTE\\(RGBFusion|Control Center)\\|\\OpenRGB\\|SignalRgb' -or $_.Name -match '^(OpenRGB|SignalRgb)\.exe$' })
     Line 'Competing RGB apps' $(if ($rgb.Count) { (($rgb.Name | Sort-Object -Unique) -join ', ') + ' (bridge paused)' } else { 'none running' }) ($rgb.Count -eq 0)
-    $autostart = @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue |
-        ForEach-Object { $_.PSObject.Properties | Where-Object { "$($_.Value)" -match '(?i)\\GIGABYTE\\(RGBFusion|Control Center)|SignalRgb|OpenRGB' } })
-    Line 'RGB app autostart' $(if ($autostart.Count) { (($autostart | ForEach-Object Name) -join ', ') + ' - disable in Task Manager > Startup apps' } else { 'none found' }) ($autostart.Count -eq 0)
+    $exe = Join-Path $script:InstallDir 'AorusLampBridge.exe'
+    if (Test-Path -LiteralPath $exe) {
+        $scan = @(& $exe startup-scan 2>$null)
+        $enabled = @($scan | Where-Object { $_ -match '\[enabled \]' })
+        Line 'RGB app autostart' $(if ($enabled.Count) { "$($enabled.Count) enabled - run Setup.cmd (or the installer) to disable" } else { 'none enabled' }) ($enabled.Count -eq 0)
+        $enabled | ForEach-Object { Write-Host "    $_" -ForegroundColor Yellow }
+    } else { Line 'RGB app autostart' 'bridge not installed' $false }
 
     $logDir = Join-Path $script:DataDir 'logs'
     $log = if (Test-Path -LiteralPath $logDir) { Get-ChildItem -LiteralPath $logDir -Filter '*-run.log' | Sort-Object LastWriteTime -Descending | Select-Object -First 1 }

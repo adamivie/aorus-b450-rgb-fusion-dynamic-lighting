@@ -14,7 +14,8 @@ internal static class Cli
     public static int Run(string[] args)
     {
         if (args.Length == 0 || args[0] is "-h" or "--help" or "help") { Usage(); return args.Length == 0 ? ExitUsage : ExitOk; }
-        using var log = Log.Open(args[0]);
+        // Control commands are polled by scripts and the tray: no log file, no banner (keeps --json output clean).
+        using var log = args[0] is "status" or "pause" or "resume" or "set-release" ? Log.ConsoleOnly() : Log.Open(args[0]);
         try
         {
             return args[0] switch
@@ -24,7 +25,25 @@ internal static class Cli
                 "fwversion" => FwVersion(log, args[1..]),
                 "verify" => Verify(log, args[1..]),
                 "run" => args.Length == 1 ? Bridge.Run(log) : UsageError(log, "run takes no options."),
-                "stop" => args.Length == 1 ? Bridge.SignalStop(log) : UsageError(log, "stop takes no options."),
+                "stop" => args.Length == 1 ? Bridge.SignalStop(log)
+                        : args is [_, "--wait"] ? StopAndWait(log) : UsageError(log, "stop takes only --wait."),
+                "status" => ControlCommand(log, "status", null, json: args.Contains("--json")),
+                "pause" => ControlCommand(log, "pause", null, json: args.Contains("--json")),
+                "resume" => ControlCommand(log, "resume", null, json: args.Contains("--json")),
+                "set-release" => args.Length >= 2 ? ControlCommand(log, "set-release", args[1], json: args.Contains("--json"))
+                                                  : UsageError(log, "set-release needs a value: hold, off or RRGGBB."),
+                "preflight" => Installer.Preflight(log),
+                "installer-install" => Installer.InstallAll(log, PackageArg(args), args.Contains("--disable-competitor-startup")),
+                "startup-scan" => StartupControl.Scan(log),
+                "startup-disable" => StartupControl.Disable(log),
+                "startup-restore" => StartupControl.Restore(log),
+                "installer-uninstall" => Installer.UninstallAll(log, purge: args.Contains("--purge")),
+                "install-driver" => Installer.EnsureDriver(log, PackageArg(args)),
+                "uninstall-driver" => Installer.RemoveDriver(log),
+                "install-task" => Installer.InstallTask(log),
+                "uninstall-task" => DeleteTaskCommand(log),
+                "close-competitors" => Installer.CloseCompetitors(log),
+                "selftest-hid" => Installer.SelfTestHid(log),
                 "inventory" => args.Length == 1 ? Inventory.Run(log) : UsageError(log, "inventory takes no options."),
                 _ => UsageError(log, $"Unknown command \"{args[0]}\"."),
             };
@@ -63,8 +82,28 @@ internal static class Cli
               The Dynamic Lighting bridge (normally started by the SYSTEM scheduled task). Presents a virtual
               HID LampArray through WinUHid and writes Windows' frames to the IT8295. Same gates as above.
 
-          AorusLampBridge stop
-              Asks a running bridge to stop.
+          AorusLampBridge status | pause | resume | set-release <hold|off|RRGGBB>  [--json]
+              Control the running bridge (no elevation needed; --json for scripts and agents).
+              pause: lamps keep their colour and Dynamic Lighting changes are ignored until resume.
+              set-release: what the lamps show when Windows releases control (Dynamic Lighting off).
+
+          AorusLampBridge stop [--wait]
+              Asks a running bridge to stop (--wait: until it has exited).
+
+        Installer back end (used by AorusLampBridge-Setup.exe; elevated):
+          preflight                       Windows 11 x64, exact board, PawnIO present. No hardware access.
+          installer-install --package D [--disable-competitor-startup]
+                                          Driver (from the signed package in D), verify, startup task;
+                                          optionally disable competing RGB software's autostart.
+          installer-uninstall [--purge]   Restore autostart changes, stop, remove task and driver
+                                          (--purge: also settings/evidence).
+          startup-scan | startup-disable | startup-restore
+                                          Competing RGB software in Run keys, Startup folders, scheduled tasks
+                                          and services: list / disable reversibly (Task Manager's flags,
+                                          task disable, service Manual) / undo recorded changes.
+          install-driver --package D | uninstall-driver | install-task | uninstall-task
+          close-competitors               Closes RGB Fusion / GCC / OpenRGB / SignalRGB processes.
+          selftest-hid                    Presents the virtual LampArray briefly; no SMBus access.
 
           AorusLampBridge test-zone --division N --color RRGGBB [--yes] [--module PATH] [--pawnio PATH]
               Re-runs every doctor check and reads the firmware version (variant gate), then writes ONE
@@ -162,6 +201,51 @@ internal static class Cli
     }
 
     private sealed record CheckContext(ProtocolVariant Variant, LedIds? Ids, SystemIdentity Identity);
+
+    /// <summary>Talks to the running bridge over its control pipe. Works unelevated; never touches the SMBus itself.</summary>
+    private static int ControlCommand(Log log, string command, string? value, bool json)
+    {
+        ControlResponse response;
+        try
+        {
+            response = ControlProtocol.SendAsync(new ControlRequest { Command = command, Value = value }, TimeSpan.FromSeconds(5))
+                .GetAwaiter().GetResult();
+        }
+        catch (Exception ex) when (ex is TimeoutException or OperationCanceledException or IOException or UnauthorizedAccessException)
+        {
+            if (json) Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new ControlResponse { Ok = false, Error = "The bridge is not running." }, ControlProtocol.Json));
+            else log.Error($"The bridge is not running ({ex.GetType().Name}).");
+            return 3;
+        }
+        if (json)
+        {
+            Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(response, ControlProtocol.Json));
+            return response.Ok ? ExitOk : ExitRefused;
+        }
+        if (!response.Ok) { log.Error(response.Error ?? "Refused."); return ExitRefused; }
+        BridgeStatus s = response.Status!;
+        Console.WriteLine($"State:      {ControlProtocol.Describe(s)}");
+        Console.WriteLine($"Detail:     {s.Detail}");
+        Console.WriteLine($"Lamps:      {string.Join(", ", s.Lamps.Select(l => $"{l.Name} (division {l.Division}) #{l.Color}"))}");
+        Console.WriteLine($"Release:    {s.ReleaseBehavior}   (when Windows releases control)");
+        Console.WriteLine($"BIOS / FW:  {s.Bios ?? "?"} / {s.Firmware ?? "?"}");
+        Console.WriteLine($"Writes:     {s.Writes}   errors in a row: {s.ConsecutiveErrors}   since {s.StartedAt:g}   v{s.Version}");
+        return ExitOk;
+    }
+
+    private static string PackageArg(string[] args)
+    {
+        int i = Array.IndexOf(args, "--package");
+        if (i < 0 || i + 1 >= args.Length) throw new ArgumentException("--package <directory> is required.");
+        return args[i + 1];
+    }
+
+    private static int StopAndWait(Log log) { Installer.StopBridge(log, TimeSpan.FromSeconds(30)); return ExitOk; }
+
+    private static int DeleteTaskCommand(Log log) { Installer.DeleteTask(log); return ExitOk; }
+
+    /// <summary>`verify` with default options, for the installer.</summary>
+    public static int VerifyForInstaller(Log log) => Verify(log, []);
 
     private static int Verify(Log log, string[] args)
     {
@@ -329,6 +413,8 @@ internal sealed class Log : IDisposable
     public string? FilePath { get; }
 
     private Log(StreamWriter? file, string? path) { this.file = file; FilePath = path; }
+
+    public static Log ConsoleOnly() => new(null, null);
 
     public static Log Open(string command)
     {

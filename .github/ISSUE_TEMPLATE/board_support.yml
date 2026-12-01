@@ -1,0 +1,30 @@
+name: Board support request
+description: Ask for another motherboard. Needs read-only evidence from that board first.
+labels: [board-support]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The bridge refuses to run on any other board, by design. To start an evaluation, run the **read-only** commands
+        below on your board and paste the output. They never write to the SMBus:
+        `AorusLampBridge.exe doctor` and `AorusLampBridge.exe inventory` (with RGB Fusion installed and started once).
+  - type: input
+    id: board
+    attributes:
+      label: Motherboard (exact name from System Information)
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: doctor output
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: inventory
+    attributes:
+      label: inventory output
+      render: text
+    validations:
+      required: true

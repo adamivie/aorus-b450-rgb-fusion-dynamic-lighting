@@ -1,0 +1,19 @@
+AorusLampBridge connects Windows Dynamic Lighting to the RGB Fusion 2 controller of the Gigabyte B450 AORUS M.
+
+Before you continue:
+
+  * PawnIO must be installed (https://pawnio.eu).
+  * Close RGB Fusion, GIGABYTE Control Center, OpenRGB and SignalRGB. Setup can close them for you, and
+    (recommended, on by default) stop them from starting with Windows: the bridge pauses whenever they run.
+    That covers Run keys and Startup folders (Task Manager's own on/off flag), scheduled tasks, and services
+    (set to Manual). Every change is recorded and undone when AorusLampBridge is uninstalled.
+
+Safety:
+
+  * Setup refuses to install on any board other than the B450 AORUS M.
+  * Before anything is written to the controller, the bridge verifies the BIOS variant, the controller path
+    RGB Fusion recorded, and the controller's firmware version. It never scans the SMBus.
+  * After a BIOS update, run this setup again so it can re-verify.
+
+Lamps: one zone per lamp. By default only D_LED1 (the ARGB header) is exposed; edit
+%ProgramData%\AorusLampBridge\config.json to add verified zones.
