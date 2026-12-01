@@ -1,126 +1,96 @@
-# AorusLampBridge
+# Windows Dynamic Lighting for the Gigabyte B450 AORUS M
 
-Windows Dynamic Lighting bridge for the **Gigabyte B450 AORUS M**: its RGB Fusion 2 controller on SMBus
-(ITE IT8295 at 0x68), not the USB ITE controller.
+Control the RGB of a **Gigabyte B450 AORUS M** motherboard from **Windows 11 Settings → Personalization → Dynamic
+Lighting**, with no RGB Fusion running in the background. Pick a colour or an effect (Rainbow, Wave, Breathing…)
+the same way you would for a Dynamic Lighting keyboard or mouse. Games and apps that support Dynamic Lighting can
+drive it too.
+
+It works on current BIOS releases. Since BIOS **F60**, OpenRGB and similar tools no longer control this board's
+lighting ([OpenRGB #1243](https://gitlab.com/CalcProgrammer1/OpenRGB/-/issues/1243)). This project was developed
+and tested on **BIOS F68c**.
 
 ```text
-Windows Dynamic Lighting → virtual HID LampArray (WinUHid UMDF driver) → AorusLampBridge (SYSTEM task)
-                         → PawnIO signed SmbusPIIX4 module → IT8295 at SMBus 0x68
+Settings > Dynamic Lighting ─► virtual HID LampArray ─► AorusLampBridge (background task)
+                                                      ─► PawnIO (signed SMBus driver) ─► RGB Fusion 2 controller
 ```
 
-**Status.** Working on the target PC (BIOS F68c, IT8295 firmware 0x00020001): Windows Dynamic Lighting drives
-D_LED1 (division 7) through the bridge. Persistence across a reboot has not been confirmed yet.
+> **Not affiliated with Gigabyte.** This is an independent, community project. Use it at your own risk.
 
-## Safety gates (all fail closed)
+## Does it work on my PC?
 
-1. Must run elevated (or as SYSTEM).
-2. WMI `Win32_BaseBoard.Product` must be exactly `B450 AORUS M` and the manufacturer exactly
-   `Gigabyte Technology Co., Ltd.` (ordinal comparison, no trimming).
-3. `Win32_BIOS.SMBIOSBIOSVersion` is logged and classified as pre-F60, F60+ or unknown. Unknown is refused.
-   Before any write, a variant gate requires (a) RGB Fusion's LED IDs to select the IT8295 (mandatory on F60+;
-   any other path is refused on every BIOS) and (b) an IT8295 firmware version, read from the device, in a
-   class RGB Fusion recognises. The service uses evidence recorded by `verify` (tied to the BIOS version) and
-   re-reads the firmware at every start; any mismatch is a refusal.
-4. Refuses (tool) or pauses (service) while RGB Fusion, GIGABYTE Control Center, OpenRGB or SignalRGB is
-   running, matched by process name, install path or running service. Enumeration failure counts as present.
-5. PawnIO is loaded only after gates 1-2 pass. The `SmbusPIIX4.bin` hash is pinned. The SMBus controller must
-   be PCI `1022:790B` with Gigabyte subsystem vendor `1458`.
-6. Every bus operation holds `Global\Access_SMBUS.HTP.Method`, the mutex shared with HWiNFO, OpenRGB and
-   other hardware tools.
-7. The hardware layer can only send a 32-byte block write to 0x68 at command 0x20/0x22/0x24/0x26/0x28, the
-   apply word 0x01FF at 0x17, or the 4-byte firmware-version block read at 0x30. There is no other read,
-   probe or scan code. The service stops after 5 consecutive SMBus errors.
-
-## Lamps
-
-Zones are **one colour each** (the IT8295 has no per-LED buffer; the ARGB header is one zone driven by the MCU
-firmware). The default `config.json` exposes one lamp, **D_LED1 (division 7)**, the only zone verified and the
-only one wired on this PC. More lamps can be added in `%ProgramData%\AorusLampBridge\config.json`
-(division, name, `positionMm` [x, y, z] in the chassis frame, purposes). Only list verified divisions:
-the other division of a written pair is held off.
-
-## Installer
-
-GitHub Actions (`.github/workflows/build.yml`) builds **`AorusLampBridge-Setup-<version>.exe`** on Windows: unit
-tests, app publish, the WinUHid driver from source, signing with a one-off key that is deleted afterwards, a
-driver-install + virtual-LampArray self-test on the runner (no SMBus), and the Inno Setup installer. Tags `v*`
-publish a GitHub release.
-
-The installer refuses to run on any board other than the B450 AORUS M or without PawnIO, offers to close RGB
-Fusion, installs the driver, verifies the controller, and registers the startup task. It upgrades installs made
-with the scripts below, and appears in Settings > Apps with a full uninstaller. Build it locally with
-`scripts\Build-Installer.ps1` (needs Inno Setup 6) after the native build and signing steps.
-
-## Installing the bridge (scripts)
-
-Prerequisite: [PawnIO](https://pawnio.eu/) installed.
-
-**Double-click `Setup.cmd`** and accept the administrator prompt. It is safe to re-run (each step is
-skipped when already done) and is also how you update:
-
-1. Offers to install the Visual Studio 2022 C++ Build Tools with winget if they are missing (needed once, only
-   to compile the driver).
-2. Builds the WinUHid driver from source against the pinned, hash-checked Windows SDK/WDK NuGet packages
-   (asks you to accept Microsoft's license), and signs it with a one-off local certificate whose private key is
-   then deleted.
-3. Installs the driver: trusts that public certificate (LocalMachine Root + TrustedPublisher) and creates the
-   `Root\WinUHid` device. Secure Boot, memory integrity and test-signing are untouched.
-4. Offers to close RGB Fusion / GCC / OpenRGB / SignalRGB, then installs the app to
-   `%ProgramFiles%\AorusLampBridge`, runs `verify` (all gates + firmware read), and registers the
-   `AorusLampBridge` task (SYSTEM, at every startup + 20 s, restarts on failure).
-
-Then choose effects in Settings → Personalization → **Dynamic Lighting**.
-
-- **`Status.cmd`**: read-only health check (task, process, virtual device, evidence vs current BIOS,
-  competing RGB apps and their autostart entries, end of the latest log).
-- **`Uninstall.cmd`**: removes the app, task, driver, driver package and certificate trust. PawnIO stays.
-
-**Reboots:** the driver device and the startup task persist, so the bridge comes back on its own after every
-boot. Two things stop it from working:
-- RGB Fusion starting with Windows. The bridge pauses while it runs. The installer (checkbox, on by default) and
-  `Setup.cmd` disable competing RGB software's autostart everywhere it can live: Run keys and Startup folders
-  (via Task Manager's StartupApproved flags, so it shows as Disabled there), scheduled tasks, and services
-  (set to Manual). Changes are recorded in `%ProgramData%\AorusLampBridge\startup-changes.json` and undone on
-  uninstall; `AorusLampBridge.exe startup-scan | startup-disable | startup-restore` does the same by hand.
-- A BIOS update. The bridge refuses to run on a BIOS it has no evidence for; run `Setup.cmd` again.
-
-The individual steps are also available as `scripts\Build-Native.ps1`, `Sign-Driver.ps1`,
-`Install-Driver.ps1`, `Install-App.ps1`, `Uninstall-App.ps1` and `Uninstall-Driver.ps1`.
-Logs: `%ProgramData%\AorusLampBridge\logs`.
-
-## Commands
-
-| Command | Hardware access |
+| Requirement | Notes |
 |---|---|
-| `doctor` | none (PCI identity only) |
-| `inventory` | none |
-| `fwversion` | one Block Read of 0x30 |
-| `verify` | one Block Read of 0x30; writes evidence/config files |
-| `test-zone --division N --color RRGGBB` | firmware read, one pair write + apply, after typing `WRITE` |
-| `run` | the bridge service |
-| `stop` | signals a running bridge |
+| Motherboard | **Gigabyte B450 AORUS M** only. The installer checks the exact board name and refuses anything else. |
+| Lighting controller | RGB Fusion 2 over **SMBus** (ITE IT8295), which is what this board uses. Boards with the USB controller (IT5702/IT8297) are not supported. |
+| BIOS | Pre-F60 and F60+ releases. The bridge verifies the controller before it writes anything. Tested on F68c. |
+| Windows | Windows 11, 64-bit (Dynamic Lighting is a Windows 11 feature). |
+| Driver | [PawnIO](https://pawnio.eu) must be installed (signed; no test-signing mode needed). |
 
-## Build
+**Zones:** the controller drives each lighting zone in a single colour (the ARGB header is animated as one
+zone). By default the bridge exposes **D_LED1**, the 5 V ARGB header. Further zones can be added once verified
+(see [docs/DEVELOPING.md](docs/DEVELOPING.md#lamps)).
 
-```bash
-dotnet test tests/AorusLampBridge.Tests
-dotnet publish src/AorusLampBridge -c Release -o artifacts/AorusLampBridge
-```
+## Install
 
-The native parts build only on Windows (`scripts\Build-Native.ps1`).
+1. Install [PawnIO](https://pawnio.eu).
+2. Download **`AorusLampBridge-Setup-<version>.exe`** from the
+   [Releases](https://github.com/adamivie/aorus-b450-rgb-fusion-dynamic-lighting/releases) page and run it.
+   Windows SmartScreen may warn about an unrecognised publisher: choose **More info → Run anyway**.
+3. Leave **"Stop RGB Fusion … from starting with Windows"** ticked. The bridge pauses whenever RGB Fusion,
+   GIGABYTE Control Center, OpenRGB or SignalRGB is running, because only one program can drive the controller.
+4. Open **Settings → Personalization → Dynamic Lighting**. The board appears as
+   **"AORUS RGB Fusion (B450 AORUS M)"**. Choose an effect.
 
-## Licensing and provenance
+The bridge then starts automatically at every boot. Uninstall it from **Settings → Apps**: that removes the
+driver, its certificate and the startup task, and turns RGB Fusion's autostart back on.
 
-- Original code: MIT (see `LICENSE`).
-- `third_party/WinUHid`: [WinUHid](https://github.com/cgutman/WinUHid) by Cameron Gutman, MIT, unmodified source
-  at commit `d6cebbef5c7909168d1f881185be8f607d6aefd4`. Built with WPP tracing compiled out (`native/compat`).
-- `native/DeviceSetup/AorusDeviceSetup.cpp`: derived from the MIT-licensed `RoyalDeviceSetup` helper of
-  [roethlar/GSkill-Windows-Dynamic-Lighting-Adapter](https://github.com/roethlar/GSkill-Windows-Dynamic-Lighting-Adapter)
-  (notice kept). The rest of that project, which has no license, was used as an architectural reference only.
-- `modules/SmbusPIIX4.bin`: official signed module from
-  [PawnIO.Modules 0.2.12](https://github.com/namazso/PawnIO.Modules/releases/tag/0.2.12), LGPL-2.1-or-later,
-  SHA-256 `91F9B4B1C39E3D399CE48477A89D8F6BD3E58A2241064A4DAEC3A1513DFF56E5`.
-- HID LampArray: clean-room from the USB HID Usage Tables (Lighting and Illumination page).
-- RGB Fusion 2 protocol: clean-room. OpenRGB (GPL-2.0-or-later) and GIGABYTE RGB Fusion 26.09.23.1 were studied
-  for interoperability; findings are recorded as a specification in `docs/PROTOCOL.md`, and no code was reused.
-- Windows SDK/WDK: downloaded by the build script from nuget.org under Microsoft's license; not redistributed.
+**After a BIOS update**, run the installer again so it can re-verify the controller. Until then the bridge
+refuses to start.
+
+## Safety
+
+Writing to the wrong device on a motherboard's SMBus can cause real trouble, so the bridge is deliberately
+strict:
+
+- **One board only.** It refuses to load its driver unless the board is exactly the B450 AORUS M by Gigabyte.
+- **Never scans the bus.** It talks to exactly one address (0x68, the RGB controller) and can send only the
+  three kinds of message the lighting protocol needs. There is no code path for anything else.
+- **Verifies before writing.** It checks that the BIOS reports this controller type and reads the controller's
+  firmware version. Any unknown or mismatched value is a refusal.
+- **Plays nicely.** Every bus access holds the system-wide SMBus lock shared with HWiNFO, OpenRGB and other
+  hardware tools. It stops after repeated bus errors instead of retrying blindly.
+- **No security downgrades.** Secure Boot, memory integrity and driver signature enforcement stay on. The
+  virtual HID driver is signed with a one-off certificate whose private key is destroyed after signing, so
+  nothing else can ever be signed with it.
+
+## Troubleshooting
+
+| Symptom | What to do |
+|---|---|
+| Lights don't follow Dynamic Lighting | Make sure RGB Fusion / GCC isn't running (the bridge pauses for it). Check the latest log in `C:\ProgramData\AorusLampBridge\logs`. |
+| The device is missing from Dynamic Lighting | Reboot once. Check that the **AorusLampBridge** task is running in Task Scheduler. |
+| Installer says the board isn't supported | It is exactly B450 AORUS M only, by design. |
+| Lights stopped after a BIOS update | Run the installer again (it re-verifies the controller). |
+
+## How it works
+
+Read **[docs/WRITEUP.md](docs/WRITEUP.md)** for the full story: how the Dynamic Lighting device is emulated, why
+OpenRGB stopped working after BIOS F60, and how the controller protocol was worked out without copying anyone's
+code.
+
+Protocol details are in [docs/PROTOCOL.md](docs/PROTOCOL.md). Building, scripts and commands are in
+[docs/DEVELOPING.md](docs/DEVELOPING.md).
+
+## Credits and licensing
+
+- Original code: **MIT** ([LICENSE](LICENSE)).
+- [WinUHid](https://github.com/cgutman/WinUHid) by Cameron Gutman (MIT) provides the virtual HID driver.
+- [PawnIO](https://pawnio.eu) and its signed [SMBus module](https://github.com/namazso/PawnIO.Modules)
+  (LGPL-2.1-or-later) by namazso provide safe, signed SMBus access.
+- The architecture follows
+  [roethlar/GSkill-Windows-Dynamic-Lighting-Adapter](https://github.com/roethlar/GSkill-Windows-Dynamic-Lighting-Adapter),
+  whose MIT-licensed device-setup helper is reused with its notice.
+- [OpenRGB](https://gitlab.com/CalcProgrammer1/OpenRGB) (GPL-2.0-or-later) and GIGABYTE RGB Fusion were studied for
+  interoperability only. The findings are written up as a specification, and no code was reused.
+
+Full provenance: [docs/DEVELOPING.md](docs/DEVELOPING.md#licensing-and-provenance).
