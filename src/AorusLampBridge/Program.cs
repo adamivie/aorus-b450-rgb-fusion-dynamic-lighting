@@ -157,10 +157,11 @@ internal static class Cli
         // 3. Competing RGB software.
         ok &= CheckCompetitors(log);
 
-        // Never load the hardware driver for a board that failed the identity gate.
-        if (!guard.Allowed || !admin)
+        // Never load the hardware driver on any board other than the exact required one. An unsupported BIOS
+        // variant still allows loading PawnIO for diagnostics (PCI config reads only) but blocks all writes.
+        if (!BoardGuard.IsRequiredBoard(id) || !admin)
         {
-            log.Check(false, "PawnIO", "skipped because an earlier gate failed");
+            log.Check(false, "PawnIO", "skipped because the elevation or board identity gate failed");
             return (false, null);
         }
 

@@ -41,5 +41,10 @@ public static class BoardGuard
         return reasons.Count == 0 ? GuardResult.Ok() : new GuardResult(false, reasons);
     }
 
+    /// <summary>Board identity only (product + manufacturer), without the BIOS/protocol check.</summary>
+    public static bool IsRequiredBoard(SystemIdentity id) =>
+        string.Equals(id.BoardProduct, RequiredProduct, StringComparison.Ordinal) &&
+        string.Equals(id.BoardManufacturer, RequiredManufacturer, StringComparison.Ordinal);
+
     public static string Quote(string? s) => s is null ? "<missing>" : "\"" + s + "\"";
 }

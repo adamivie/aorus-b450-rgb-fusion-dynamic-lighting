@@ -64,6 +64,8 @@ public class BoardGuardTests
 
     [Fact] public void RejectsOtherManufacturer() => Assert.False(BoardGuard.Evaluate(Id(mfr: "ASUSTeK COMPUTER INC.")).Allowed);
     [Fact] public void RejectsF60Plus() => Assert.Contains(BoardGuard.Evaluate(Id(bios: "F64a")).Reasons, r => r.Contains("F60+"));
+    [Fact] public void BoardOnlyCheckIgnoresBios() => Assert.True(BoardGuard.IsRequiredBoard(Id(bios: "F64a")));
+    [Fact] public void BoardOnlyCheckIsExact() => Assert.False(BoardGuard.IsRequiredBoard(Id("B450 AORUS M ")));
     [Fact] public void RejectsUnknownBios() => Assert.False(BoardGuard.Evaluate(Id(bios: "Default string")).Allowed);
 }
 
