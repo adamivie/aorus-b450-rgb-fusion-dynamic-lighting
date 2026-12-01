@@ -1,0 +1,262 @@
+using System.Runtime.Versioning;
+using System.Security.Principal;
+using AorusLampBridge;
+using AorusLampBridge.Core;
+
+[assembly: SupportedOSPlatform("windows")]
+
+return Cli.Run(args);
+
+internal static class Cli
+{
+    private const int ExitOk = 0, ExitRefused = 2, ExitUsage = 64, ExitError = 70;
+
+    public static int Run(string[] args)
+    {
+        if (args.Length == 0 || args[0] is "-h" or "--help" or "help") { Usage(); return args.Length == 0 ? ExitUsage : ExitOk; }
+        using var log = Log.Open(args[0]);
+        try
+        {
+            return args[0] switch
+            {
+                "doctor" => Doctor(log, args[1..]),
+                "test-zone" => TestZone(log, args[1..]),
+                _ => UsageError(log, $"Unknown command \"{args[0]}\"."),
+            };
+        }
+        catch (Exception ex)
+        {
+            log.Error($"{ex.GetType().Name}: {ex.Message}");
+            log.Detail(ex.ToString());
+            return ExitError;
+        }
+    }
+
+    private static void Usage() => Console.WriteLine("""
+        AorusLampBridge - Step 1 tool for the Gigabyte B450 AORUS M (RGB Fusion 2, SMBus 0x68)
+
+          AorusLampBridge doctor [--module PATH] [--pawnio PATH]
+              Read-only. Checks board, BIOS/protocol variant, competing RGB software, PawnIO,
+              the SMBus controller identity and the shared SMBus mutex. Sends NO SMBus transactions.
+
+          AorusLampBridge test-zone --division N --color RRGGBB [--yes] [--module PATH] [--pawnio PATH]
+              Re-runs every doctor check, then writes ONE static colour to division N (0-9).
+              Because the controller stores divisions in pairs and cannot be read back, the pair
+              partner (N xor 1) is written as static black (off). Requires typing WRITE unless --yes.
+
+        Run from an elevated (Administrator) prompt. Logs: %ProgramData%\AorusLampBridge\logs
+        """);
+
+    private static int UsageError(Log log, string message)
+    {
+        log.Error(message);
+        Usage();
+        return ExitUsage;
+    }
+
+    private sealed record Options(int? Division, Rgb? Color, bool Yes, string ModulePath, string? PawnIoPath);
+
+    private static Options ParseOptions(string[] args)
+    {
+        int? division = null; Rgb? color = null; bool yes = false; string? module = null, pawnio = null;
+        for (int i = 0; i < args.Length; i++)
+        {
+            string Next() => i + 1 < args.Length ? args[++i] : throw new ArgumentException($"{args[i]} needs a value.");
+            switch (args[i])
+            {
+                case "--division":
+                    string d = Next();
+                    if (!int.TryParse(d, out int n) || n is < 0 or > 9) throw new ArgumentException($"--division must be 0-9, got \"{d}\".");
+                    division = n; break;
+                case "--color": color = Rgb.Parse(Next()); break;
+                case "--yes": yes = true; break;
+                case "--module": module = Next(); break;
+                case "--pawnio": pawnio = Next(); break;
+                default: throw new ArgumentException($"Unknown option \"{args[i]}\".");
+            }
+        }
+        module ??= Path.Combine(AppContext.BaseDirectory, "modules", "SmbusPIIX4.bin");
+        return new Options(division, color, yes, Path.GetFullPath(module), pawnio);
+    }
+
+    private static int Doctor(Log log, string[] args)
+    {
+        Options o = ParseOptions(args);
+        (bool ok, PawnIoBus? bus) = RunChecks(log, o, keepBus: false);
+        bus?.Dispose();
+        log.Info(ok ? "RESULT: all checks passed. No SMBus transactions were sent."
+                    : "RESULT: refused. See the failed checks above. No SMBus transactions were sent.");
+        return ok ? ExitOk : ExitRefused;
+    }
+
+    private static int TestZone(Log log, string[] args)
+    {
+        Options o = ParseOptions(args);
+        if (o.Division is null || o.Color is null) return UsageError(log, "test-zone requires --division and --color.");
+        int division = o.Division.Value;
+        Rgb color = o.Color.Value;
+
+        (bool ok, PawnIoBus? bus) = RunChecks(log, o, keepBus: true);
+        if (!ok || bus is null)
+        {
+            bus?.Dispose();
+            log.Info("RESULT: refused before any SMBus write.");
+            return ExitRefused;
+        }
+        using (bus)
+        {
+            int partner = Fusion2Protocol.PartnerOf(division);
+            (byte command, byte[] payload) = Fusion2Protocol.BuildStaticPair(division, color, Rgb.Black);
+            log.Info($"Planned write: division {division} static #{color}, partner division {partner} static #000000 (off).");
+            log.Info($"  SMBus Block Write  addr 0x{Fusion2Protocol.SmbusAddress:X2} cmd 0x{command:X2} len 32: {Convert.ToHexString(payload)}");
+            log.Info($"  SMBus Write Word   addr 0x{Fusion2Protocol.SmbusAddress:X2} cmd 0x{Fusion2Protocol.ApplyCommand:X2} value 0x{Fusion2Protocol.ApplyValue:X4}");
+
+            if (!o.Yes)
+            {
+                Console.Write("Type WRITE to send these two transactions, anything else to abort: ");
+                string? answer = Console.ReadLine();
+                if (answer != "WRITE")
+                {
+                    log.Info("RESULT: aborted by user. Nothing was written.");
+                    return ExitRefused;
+                }
+            }
+
+            // Re-check competitors immediately before touching the bus: one may have started while waiting.
+            if (!CheckCompetitors(log)) { log.Info("RESULT: refused before any SMBus write."); return ExitRefused; }
+
+            Fusion2Writer.WriteStatic(bus, division, color, Rgb.Black);
+            log.Info($"RESULT: write and apply completed (controller ACKed both transactions). " +
+                     $"Report which physical LEDs changed and to what colour; then stop.");
+            return ExitOk;
+        }
+    }
+
+    /// <summary>Every gate, in order. Fails closed: any exception during a check is a refusal.</summary>
+    private static (bool Ok, PawnIoBus? Bus) RunChecks(Log log, Options o, bool keepBus)
+    {
+        bool ok = true;
+        log.Info($"AorusLampBridge {typeof(Cli).Assembly.GetName().Version} on {Environment.OSVersion.VersionString}, {Environment.MachineName}");
+
+        // 1. Elevation (PawnIO requires it).
+        bool admin = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
+        log.Check(admin, "Elevation", admin ? $"running as {WindowsIdentity.GetCurrent().Name} (elevated)" : "not elevated; run from an Administrator prompt");
+        ok &= admin;
+
+        // 2. Board and BIOS identity.
+        SystemIdentity id = SystemInfo.ReadIdentity();
+        log.Info($"Baseboard: manufacturer {BoardGuard.Quote(id.BoardManufacturer)}, product {BoardGuard.Quote(id.BoardProduct)}, version {BoardGuard.Quote(id.BoardVersion)}");
+        log.Info($"BIOS: vendor {BoardGuard.Quote(id.BiosVendor)}, version {BoardGuard.Quote(id.BiosVersion)}, release date {BoardGuard.Quote(id.BiosReleaseDate)}");
+        ProtocolVariant variant = BiosVersion.Classify(id.BiosVersion);
+        BiosVersion.TryParse(id.BiosVersion, out BiosVersion? bv);
+        log.Info($"Protocol variant: {variant}{(bv?.IsBeta == true ? " (beta BIOS)" : "")} - {ProtocolSupport.Explain(variant)}");
+        GuardResult guard = BoardGuard.Evaluate(id);
+        log.Check(guard.Allowed, "Board/BIOS gate", guard.Allowed ? $"exactly \"{BoardGuard.RequiredProduct}\", supported BIOS" : string.Join(" ", guard.Reasons));
+        ok &= guard.Allowed;
+
+        // 3. Competing RGB software.
+        ok &= CheckCompetitors(log);
+
+        // Never load the hardware driver for a board that failed the identity gate.
+        if (!guard.Allowed || !admin)
+        {
+            log.Check(false, "PawnIO", "skipped because an earlier gate failed");
+            return (false, null);
+        }
+
+        // 4. PawnIO: verify module hash, open, load, identify the SMBus controller (PCI config reads only).
+        PawnIoBus? bus = null;
+        try
+        {
+            bus = new PawnIoBus(o.ModulePath, o.PawnIoPath);
+            log.Check(true, "PawnIO", $"PawnIOLib {bus.LibraryVersion} at {bus.LibraryPath}; signed SmbusPIIX4 module loaded (SHA-256 {PawnIoBus.ModuleSha256[..16]}...)");
+            log.Check(true, "SMBus controller", bus.Identity.ToString());
+        }
+        catch (Exception ex)
+        {
+            log.Check(false, "PawnIO", ex.Message);
+            bus?.Dispose();
+            return (false, null);
+        }
+
+        // 5. Shared SMBus mutex: acquire and release once, without any bus transaction.
+        try
+        {
+            using Mutex m = SmbusMutex.OpenOrCreate();
+            bool got = SmbusMutex.TryWait(m, TimeSpan.FromSeconds(2), out bool abandoned);
+            if (got) m.ReleaseMutex();
+            log.Check(got, "SMBus mutex", got ? $"{SmbusMutex.Name} acquired and released{(abandoned ? " (was abandoned by a previous owner)" : "")}"
+                                              : $"{SmbusMutex.Name} is held by another application");
+            ok &= got;
+        }
+        catch (Exception ex)
+        {
+            log.Check(false, "SMBus mutex", ex.Message);
+            ok = false;
+        }
+
+        if (!ok || !keepBus) { bus.Dispose(); bus = null; }
+        return (ok, bus);
+    }
+
+    private static bool CheckCompetitors(Log log)
+    {
+        try
+        {
+            IReadOnlyList<Competitor> found = CompetitorDetector.Find(SystemInfo.ReadProcesses(), SystemInfo.ReadRunningServices(), Environment.ProcessId);
+            log.Check(found.Count == 0, "Competing RGB software",
+                found.Count == 0 ? "none of RGB Fusion, GIGABYTE Control Center, OpenRGB, SignalRGB running"
+                                 : string.Join("; ", found.Select(c => $"{c.Product}: {c.Evidence}")) + ". Close them (and stop their services) first.");
+            return found.Count == 0;
+        }
+        catch (Exception ex)
+        {
+            log.Check(false, "Competing RGB software", $"could not enumerate processes/services ({ex.Message}); refusing");
+            return false;
+        }
+    }
+}
+
+/// <summary>Console + file log. The file is the record to send back after a run.</summary>
+internal sealed class Log : IDisposable
+{
+    private readonly StreamWriter? file;
+    public string? FilePath { get; }
+
+    private Log(StreamWriter? file, string? path) { this.file = file; FilePath = path; }
+
+    public static Log Open(string command)
+    {
+        try
+        {
+            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "AorusLampBridge", "logs");
+            Directory.CreateDirectory(dir);
+            string path = Path.Combine(dir, $"{DateTime.Now:yyyyMMdd-HHmmss}-{string.Concat(command.Where(char.IsLetterOrDigit))}.log");
+            var log = new Log(new StreamWriter(path, append: false) { AutoFlush = true }, path);
+            log.Info($"Log file: {path}");
+            return log;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"warning: cannot create log file ({ex.Message}); logging to console only");
+            return new Log(null, null);
+        }
+    }
+
+    public void Info(string m) => Write("INFO ", m, ConsoleColor.Gray);
+    public void Error(string m) => Write("ERROR", m, ConsoleColor.Red);
+    public void Detail(string m) => file?.WriteLine($"{DateTime.Now:O} DETAIL {m}");
+    public void Check(bool pass, string name, string detail) =>
+        Write(pass ? "PASS " : "FAIL ", $"{name}: {detail}", pass ? ConsoleColor.Green : ConsoleColor.Red);
+
+    private void Write(string level, string message, ConsoleColor color)
+    {
+        ConsoleColor old = Console.ForegroundColor;
+        Console.ForegroundColor = color;
+        Console.WriteLine($"[{level}] {message}");
+        Console.ForegroundColor = old;
+        file?.WriteLine($"{DateTime.Now:O} {level} {message}");
+    }
+
+    public void Dispose() => file?.Dispose();
+}
