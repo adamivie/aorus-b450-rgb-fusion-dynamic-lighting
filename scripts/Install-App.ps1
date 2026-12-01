@@ -17,17 +17,25 @@ if (-not (Test-Path -LiteralPath $script:DriverReceipt)) { throw 'The WinUHid dr
 if (Get-ScheduledTask -TaskName $script:TaskName -ErrorAction SilentlyContinue) { throw 'Already installed. Run scripts\Uninstall-App.ps1 first to reinstall.' }
 $exe = Join-Path $AppDir 'AorusLampBridge.exe'
 if (-not (Test-Path -LiteralPath $exe)) { throw "Published application not found at $AppDir." }
-$signing = Get-Content -LiteralPath (Join-Path $script:NativeOut 'signing-manifest.json') -Raw | ConvertFrom-Json
-foreach ($f in @('WinUHid.dll', 'AorusDeviceSetup.exe')) {
-    if ((Get-Sha256 (Join-Path $script:NativeOut $f)) -ne $signing.files.$f) { throw "$f does not match the build that was signed and installed." }
+# The WinUHid client must come from the same build as the installed driver: the build output (hash-checked
+# against its signing manifest) or the protected copy Install-Driver keeps in ProgramData.
+$signingPath = Join-Path $script:NativeOut 'signing-manifest.json'
+if (Test-Path -LiteralPath $signingPath) {
+    $client = Join-Path $script:NativeOut 'WinUHid.dll'
+    $signing = Get-Content -LiteralPath $signingPath -Raw | ConvertFrom-Json
+    if ((Get-Sha256 $client) -ne $signing.files.'WinUHid.dll') { throw 'WinUHid.dll does not match the build that was signed.' }
+} elseif ((Test-Path -LiteralPath $script:ClientDll) -and (Test-TrustedOwner $script:ClientDll)) {
+    $client = $script:ClientDll
+} else {
+    throw 'WinUHid.dll not found: run Setup from the folder the driver was built in, or reinstall the driver.'
 }
 
 Assert-NotReparsePoint $script:InstallDir
 New-Item -ItemType Directory -Force -Path $script:InstallDir | Out-Null
 Set-ProtectedAcl $script:InstallDir
 Copy-Item -Path (Join-Path $AppDir '*') -Destination $script:InstallDir -Recurse -Force
-Copy-Item -LiteralPath (Join-Path $script:NativeOut 'WinUHid.dll') -Destination $script:InstallDir -Force
-Copy-Item -LiteralPath (Join-Path $script:NativeOut 'AorusDeviceSetup.exe') -Destination $script:InstallDir -Force
+Copy-Item -LiteralPath $client -Destination $script:InstallDir -Force
+Get-ChildItem -LiteralPath $script:InstallDir -Recurse -File | Unblock-File
 $installedExe = Join-Path $script:InstallDir 'AorusLampBridge.exe'
 
 Write-Host 'Verifying from the installed copy (safety gates + IT8295 firmware read)...'

@@ -16,6 +16,14 @@ $script:DataDir = Join-Path $env:ProgramData 'AorusLampBridge'
 $script:DriverReceipt = Join-Path $script:DataDir 'driver-install.json'
 $script:InstallDir = Join-Path $env:ProgramFiles 'AorusLampBridge'
 $script:TaskName = 'AorusLampBridge'
+$script:SetupHelper = Join-Path $script:DataDir 'AorusDeviceSetup.exe'
+$script:ClientDll = Join-Path $script:DataDir 'WinUHid.dll'
+
+# True when the file is owned by Administrators or SYSTEM (compared by SID, so it works on any Windows language).
+function Test-TrustedOwner([string]$Path) {
+    $sid = (Get-Acl -LiteralPath $Path).GetOwner([Security.Principal.SecurityIdentifier]).Value
+    return $sid -in @('S-1-5-32-544', 'S-1-5-18')
+}
 
 function Assert-Administrator {
     $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())

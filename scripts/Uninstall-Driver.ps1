@@ -11,13 +11,21 @@ Assert-Administrator
 if (Get-ScheduledTask -TaskName $script:TaskName -ErrorAction SilentlyContinue) { throw 'Uninstall the app first (scripts\Uninstall-App.ps1).' }
 if (-not (Test-Path -LiteralPath $script:DriverReceipt)) { Write-Host 'No driver installation is recorded.'; return }
 Assert-NotReparsePoint $script:DriverReceipt
-$owner = (Get-Acl -LiteralPath $script:DriverReceipt).Owner
-if ($owner -notmatch '(BUILTIN\\Administrators|NT AUTHORITY\\SYSTEM)$') { throw "Receipt owner '$owner' is not Administrators/SYSTEM; refusing to act on it." }
+if (-not (Test-TrustedOwner $script:DriverReceipt)) { throw 'The driver receipt is not owned by Administrators/SYSTEM; refusing to act on it.' }
 $receipt = Get-Content -LiteralPath $script:DriverReceipt -Raw | ConvertFrom-Json
 
 if ($receipt.instanceId) {
-    $setup = Join-Path $script:InstallDir 'AorusDeviceSetup.exe'
-    if (-not (Test-Path -LiteralPath $setup)) { $setup = Join-Path $script:NativeOut 'AorusDeviceSetup.exe' }
+    if (Test-Path -LiteralPath $script:SetupHelper) {
+        $setup = $script:SetupHelper
+        if (-not (Test-TrustedOwner $setup)) { throw "$setup is not owned by Administrators/SYSTEM; refusing to run it." }
+    } else {
+        # Installations made before the helper was kept in ProgramData: use the build output, verified by hash.
+        $setup = Join-Path $script:NativeOut 'AorusDeviceSetup.exe'
+        $manifestPath = Join-Path $script:NativeOut 'signing-manifest.json'
+        if (-not (Test-Path -LiteralPath $setup) -or -not (Test-Path -LiteralPath $manifestPath)) { throw 'AorusDeviceSetup.exe not found; run this from the folder the driver was installed from.' }
+        $expected = (Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json).files.'AorusDeviceSetup.exe'
+        if ((Get-Sha256 $setup) -ne $expected) { throw "$setup does not match the signed build; refusing to run it." }
+    }
     & $setup remove $receipt.instanceId
     if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 3010) { throw "Device removal failed ($LASTEXITCODE); receipt kept for retry." }
     $receipt.instanceId = $null
@@ -36,4 +44,6 @@ foreach ($storeName in @($receipt.trustAdded)) {
     finally { $store.Close() }
 }
 Remove-Item -LiteralPath $script:DriverReceipt -Force
+Remove-Item -LiteralPath $script:SetupHelper -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $script:ClientDll -Force -ErrorAction SilentlyContinue
 Write-Host 'Driver, package and certificate trust removed.'

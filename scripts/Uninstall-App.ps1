@@ -24,6 +24,10 @@ if ($task) { Unregister-ScheduledTask -TaskName $script:TaskName -Confirm:$false
 if (Test-Path -LiteralPath $script:InstallDir) { Assert-NotReparsePoint $script:InstallDir; Remove-Item -LiteralPath $script:InstallDir -Recurse -Force }
 if ($RemoveData) {
     if (Test-Path -LiteralPath $script:DriverReceipt) { Write-Warning 'Driver still installed; keeping its receipt.' }
-    Get-ChildItem -LiteralPath $script:DataDir -Exclude 'driver-install.json' -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
+    if (Test-Path -LiteralPath $script:DataDir) {
+        Assert-NotReparsePoint $script:DataDir
+        $keep = @('driver-install.json', 'AorusDeviceSetup.exe', 'WinUHid.dll')
+        Get-ChildItem -LiteralPath $script:DataDir -Force | Where-Object { $keep -notcontains $_.Name } | Remove-Item -Recurse -Force
+    }
 }
 Write-Host 'Bridge removed. (The driver is separate: scripts\Uninstall-Driver.ps1.)'

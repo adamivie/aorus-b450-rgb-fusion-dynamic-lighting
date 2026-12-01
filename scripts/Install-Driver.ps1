@@ -52,7 +52,12 @@ try {
         if ($sig.Status -ne 'Valid') { throw "$f is not trusted after adding the certificate: $($sig.StatusMessage)" }
     }
 
-    $setup = Join-Path $script:NativeOut 'AorusDeviceSetup.exe'
+    # Keep the helper in the protected data folder so removal never depends on the download folder.
+    Copy-Item -LiteralPath (Join-Path $script:NativeOut 'AorusDeviceSetup.exe') -Destination $script:SetupHelper -Force
+    if ((Get-Sha256 $script:SetupHelper) -ne $manifest.files.'AorusDeviceSetup.exe') { throw 'Helper copy does not match the manifest.' }
+    Copy-Item -LiteralPath (Join-Path $script:NativeOut 'WinUHid.dll') -Destination $script:ClientDll -Force
+    if ((Get-Sha256 $script:ClientDll) -ne $manifest.files.'WinUHid.dll') { throw 'Client DLL copy does not match the manifest.' }
+    $setup = $script:SetupHelper
     $inf = (Resolve-Path -LiteralPath (Join-Path $script:DriverOut 'WinUHidDriver.inf')).Path
     $output = & $setup install $inf 2>&1
     $code = $LASTEXITCODE

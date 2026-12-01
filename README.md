@@ -8,9 +8,8 @@ Windows Dynamic Lighting → virtual HID LampArray (WinUHid UMDF driver) → Aor
                          → PawnIO signed SmbusPIIX4 module → IT8295 at SMBus 0x68
 ```
 
-**Status.** Hardware-verified on the target PC (BIOS F68c, IT8295 firmware 0x00020001): D_LED1 (division 7)
-turned red from the `test-zone` tool. The bridge (LampArray, WinUHid transport, service, scripts) is built
-and unit-tested, but has not yet run on hardware.
+**Status.** Working on the target PC (BIOS F68c, IT8295 firmware 0x00020001): Windows Dynamic Lighting drives
+D_LED1 (division 7) through the bridge. Persistence across a reboot has not been confirmed yet.
 
 ## Safety gates (all fail closed)
 
@@ -42,35 +41,36 @@ the other division of a written pair is held off.
 
 ## Installing the bridge
 
-Prerequisites on the PC:
-- [PawnIO](https://pawnio.eu/) (already installed).
-- Visual Studio 2022 Build Tools with the x64 MSVC compiler, used only to compile the driver from source:
+Prerequisite: [PawnIO](https://pawnio.eu/) installed.
 
-  ```powershell
-  winget install --id Microsoft.VisualStudio.2022.BuildTools --override "--quiet --wait --add Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
-  ```
+**Double-click `Setup.cmd`** and accept the administrator prompt. It is safe to re-run (each step is
+skipped when already done) and is also how you update:
 
-From this folder (the prebuilt app is in `artifacts\AorusLampBridge`):
+1. Offers to install the Visual Studio 2022 C++ Build Tools with winget if they are missing (needed once, only
+   to compile the driver).
+2. Builds the WinUHid driver from source against the pinned, hash-checked Windows SDK/WDK NuGet packages
+   (asks you to accept Microsoft's license), and signs it with a one-off local certificate whose private key is
+   then deleted.
+3. Installs the driver: trusts that public certificate (LocalMachine Root + TrustedPublisher) and creates the
+   `Root\WinUHid` device. Secure Boot, memory integrity and test-signing are untouched.
+4. Offers to close RGB Fusion / GCC / OpenRGB / SignalRGB, then installs the app to
+   `%ProgramFiles%\AorusLampBridge`, runs `verify` (all gates + firmware read), and registers the
+   `AorusLampBridge` task (SYSTEM, at every startup + 20 s, restarts on failure).
 
-1. `.\scripts\Build-Native.ps1` (normal PowerShell). Downloads the pinned Windows SDK/WDK NuGet packages
-   (SHA-256 checked), asks you to accept Microsoft's license, and compiles the WinUHid driver, its client DLL and
-   `AorusDeviceSetup.exe` into `artifacts\native`. Installs nothing.
-2. `.\scripts\Sign-Driver.ps1` (normal PowerShell). Creates a one-off local code-signing certificate, signs the
-   driver and its catalog, exports the public certificate, then **deletes the private key**.
-3. `.\scripts\Install-Driver.ps1` (**Administrator**). Verifies the signed files, trusts the public certificate
-   (LocalMachine Root + TrustedPublisher), creates the `Root\WinUHid` device. Recorded for clean removal.
-   Secure Boot, memory integrity and test-signing are untouched.
-4. Close RGB Fusion, then `.\scripts\Install-App.ps1` (**Administrator**). Copies the app to
-   `%ProgramFiles%\AorusLampBridge`, runs `verify` (all gates + firmware read; records evidence), registers the
-   `AorusLampBridge` scheduled task (SYSTEM, at startup + 20 s, restart on failure) and starts it.
-5. Settings → Personalization → **Dynamic Lighting**: the device appears as a HID LampArray with one lamp.
+Then choose effects in Settings → Personalization → **Dynamic Lighting**.
 
-Disable RGB Fusion's own startup (or uninstall it): the bridge pauses whenever it is running. After a BIOS
-update or an RGB Fusion change, run `"%ProgramFiles%\AorusLampBridge\AorusLampBridge.exe" verify` again
-(elevated, RGB Fusion closed); the service refuses to start on a BIOS it has no evidence for.
+- **`Status.cmd`**: read-only health check (task, process, virtual device, evidence vs current BIOS,
+  competing RGB apps and their autostart entries, end of the latest log).
+- **`Uninstall.cmd`**: removes the app, task, driver, driver package and certificate trust. PawnIO stays.
 
-Logs: `%ProgramData%\AorusLampBridge\logs`. Removal: `.\scripts\Uninstall-App.ps1`, then
-`.\scripts\Uninstall-Driver.ps1` (both elevated).
+**Reboots:** the driver device and the startup task persist, so the bridge comes back on its own after every
+boot. Two things stop it from working:
+- RGB Fusion starting with Windows. The bridge pauses while it runs; disable its startup entry (Status shows it).
+- A BIOS update. The bridge refuses to run on a BIOS it has no evidence for; run `Setup.cmd` again.
+
+The individual steps are also available as `scripts\Build-Native.ps1`, `Sign-Driver.ps1`,
+`Install-Driver.ps1`, `Install-App.ps1`, `Uninstall-App.ps1` and `Uninstall-Driver.ps1`.
+Logs: `%ProgramData%\AorusLampBridge\logs`.
 
 ## Commands
 
