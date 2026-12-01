@@ -39,7 +39,19 @@ only one wired on this PC. More lamps can be added in `%ProgramData%\AorusLampBr
 (division, name, `positionMm` [x, y, z] in the chassis frame, purposes). Only list verified divisions:
 the other division of a written pair is held off.
 
-## Installing the bridge
+## Installer
+
+GitHub Actions (`.github/workflows/build.yml`) builds **`AorusLampBridge-Setup-<version>.exe`** on Windows: unit
+tests, app publish, the WinUHid driver from source, signing with a one-off key that is deleted afterwards, a
+driver-install + virtual-LampArray self-test on the runner (no SMBus), and the Inno Setup installer. Tags `v*`
+publish a GitHub release.
+
+The installer refuses to run on any board other than the B450 AORUS M or without PawnIO, offers to close RGB
+Fusion, installs the driver, verifies the controller, and registers the startup task. It upgrades installs made
+with the scripts below, and appears in Settings > Apps with a full uninstaller. Build it locally with
+`scripts\Build-Installer.ps1` (needs Inno Setup 6) after the native build and signing steps.
+
+## Installing the bridge (scripts)
 
 Prerequisite: [PawnIO](https://pawnio.eu/) installed.
 

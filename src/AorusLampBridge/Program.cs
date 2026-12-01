@@ -24,7 +24,17 @@ internal static class Cli
                 "fwversion" => FwVersion(log, args[1..]),
                 "verify" => Verify(log, args[1..]),
                 "run" => args.Length == 1 ? Bridge.Run(log) : UsageError(log, "run takes no options."),
-                "stop" => args.Length == 1 ? Bridge.SignalStop(log) : UsageError(log, "stop takes no options."),
+                "stop" => args.Length == 1 ? Bridge.SignalStop(log)
+                        : args is [_, "--wait"] ? StopAndWait(log) : UsageError(log, "stop takes only --wait."),
+                "preflight" => Installer.Preflight(log),
+                "installer-install" => Installer.InstallAll(log, PackageArg(args)),
+                "installer-uninstall" => Installer.UninstallAll(log, purge: args.Contains("--purge")),
+                "install-driver" => Installer.EnsureDriver(log, PackageArg(args)),
+                "uninstall-driver" => Installer.RemoveDriver(log),
+                "install-task" => Installer.InstallTask(log),
+                "uninstall-task" => DeleteTaskCommand(log),
+                "close-competitors" => Installer.CloseCompetitors(log),
+                "selftest-hid" => Installer.SelfTestHid(log),
                 "inventory" => args.Length == 1 ? Inventory.Run(log) : UsageError(log, "inventory takes no options."),
                 _ => UsageError(log, $"Unknown command \"{args[0]}\"."),
             };
@@ -63,8 +73,16 @@ internal static class Cli
               The Dynamic Lighting bridge (normally started by the SYSTEM scheduled task). Presents a virtual
               HID LampArray through WinUHid and writes Windows' frames to the IT8295. Same gates as above.
 
-          AorusLampBridge stop
-              Asks a running bridge to stop.
+          AorusLampBridge stop [--wait]
+              Asks a running bridge to stop (--wait: until it has exited).
+
+        Installer back end (used by AorusLampBridge-Setup.exe; elevated):
+          preflight                       Windows 11 x64, exact board, PawnIO present. No hardware access.
+          installer-install --package D   Driver (from the signed package in D), verify, startup task.
+          installer-uninstall [--purge]   Stop, remove task and driver (--purge: also settings/evidence).
+          install-driver --package D | uninstall-driver | install-task | uninstall-task
+          close-competitors               Closes RGB Fusion / GCC / OpenRGB / SignalRGB processes.
+          selftest-hid                    Presents the virtual LampArray briefly; no SMBus access.
 
           AorusLampBridge test-zone --division N --color RRGGBB [--yes] [--module PATH] [--pawnio PATH]
               Re-runs every doctor check and reads the firmware version (variant gate), then writes ONE
@@ -162,6 +180,20 @@ internal static class Cli
     }
 
     private sealed record CheckContext(ProtocolVariant Variant, LedIds? Ids, SystemIdentity Identity);
+
+    private static string PackageArg(string[] args)
+    {
+        int i = Array.IndexOf(args, "--package");
+        if (i < 0 || i + 1 >= args.Length) throw new ArgumentException("--package <directory> is required.");
+        return args[i + 1];
+    }
+
+    private static int StopAndWait(Log log) { Installer.StopBridge(log, TimeSpan.FromSeconds(30)); return ExitOk; }
+
+    private static int DeleteTaskCommand(Log log) { Installer.DeleteTask(log); return ExitOk; }
+
+    /// <summary>`verify` with default options, for the installer.</summary>
+    public static int VerifyForInstaller(Log log) => Verify(log, []);
 
     private static int Verify(Log log, string[] args)
     {

@@ -1,0 +1,101 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write   # create releases for v* tags
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Version
+        id: version
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -like 'refs/tags/v*') { $v = $env:GITHUB_REF_NAME.Substring(1) }
+          else { $v = "0.3.0-ci.$env:GITHUB_RUN_NUMBER" }
+          "value=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Unit tests
+        run: dotnet test tests/AorusLampBridge.Tests -c Release
+
+      - name: Publish app
+        run: dotnet publish src/AorusLampBridge -c Release -o artifacts/AorusLampBridge
+
+      - name: Build native (WinUHid driver, client, device setup)
+        shell: powershell
+        run: .\scripts\Build-Native.ps1 -AcceptMicrosoftKitLicense
+
+      - name: Sign driver package (one-off key, deleted after signing)
+        shell: powershell
+        run: .\scripts\Sign-Driver.ps1
+
+      - name: Driver install + virtual LampArray self-test (no SMBus)
+        id: selftest
+        continue-on-error: true
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $t = Join-Path $env:RUNNER_TEMP 'selftest'
+          Copy-Item artifacts\AorusLampBridge $t -Recurse
+          Copy-Item artifacts\native\WinUHid.dll, artifacts\native\AorusDeviceSetup.exe $t
+          $exe = Join-Path $t 'AorusLampBridge.exe'
+          & $exe install-driver --package artifacts\native
+          if ($LASTEXITCODE -notin 0, 3010) { throw "install-driver failed: $LASTEXITCODE" }
+          & $exe selftest-hid
+          $selftest = $LASTEXITCODE
+          & $exe uninstall-driver
+          if ($LASTEXITCODE -ne 0) { throw "uninstall-driver failed: $LASTEXITCODE" }
+          if ($selftest -ne 0) { throw "selftest-hid failed: $selftest" }
+
+      - name: Show bridge logs
+        if: always()
+        shell: powershell
+        run: Get-ChildItem "$env:ProgramData\AorusLampBridge\logs" -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { "==== $($_.Name)"; Get-Content $_.FullName }
+
+      - name: Install Inno Setup
+        shell: powershell
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --version=6.4.3 -y --no-progress }
+
+      - name: Build installer
+        shell: powershell
+        run: .\scripts\Build-Installer.ps1 -Version '${{ steps.version.outputs.value }}'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AorusLampBridge-Setup-${{ steps.version.outputs.value }}
+          path: |
+            artifacts/installer/*.exe
+            artifacts/installer/*.sha256
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-package-${{ steps.version.outputs.value }}
+          path: artifacts/native/
+          if-no-files-found: error
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SELFTEST: ${{ steps.selftest.outcome }}
+        run: |
+          $files = @(Get-ChildItem artifacts/installer -File | Where-Object { $_.Extension -in '.exe', '.sha256' } | ForEach-Object FullName)
+          $notes = "Installer for the Gigabyte B450 AORUS M (requires PawnIO). CI driver self-test: $env:SELFTEST."
+          gh release create $env:GITHUB_REF_NAME @files --title "AorusLampBridge $env:GITHUB_REF_NAME" --notes $notes
