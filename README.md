@@ -8,9 +8,10 @@ Lighting**, with no RGB Fusion running in the background. Pick a colour or an ef
 the same way you would for a Dynamic Lighting keyboard or mouse. Games and apps that support Dynamic Lighting can
 drive it too.
 
-It works on current BIOS releases. Since BIOS **F60**, OpenRGB and similar tools no longer control this board's
-lighting ([OpenRGB #1243](https://gitlab.com/CalcProgrammer1/OpenRGB/-/issues/1243)). This project was developed
-and tested on **BIOS F68c**.
+It works on current BIOS releases, including **F60 and later**, where OpenRGB's RGB Fusion 2 SMBus support is
+reported broken on some 400-series AORUS boards
+([OpenRGB #1243](https://gitlab.com/CalcProgrammer1/OpenRGB/-/issues/1243)). Before every start the bridge checks
+which controller the BIOS reports, rather than assuming. Developed and tested on **BIOS F68c**.
 
 ```text
 Settings > Dynamic Lighting ─► virtual HID LampArray ─► AorusLampBridge (background task)
@@ -109,9 +110,9 @@ Bug reports, zone mappings and docs are very welcome: see [CONTRIBUTING.md](CONT
 
 ## How it works
 
-Read **[docs/WRITEUP.md](docs/WRITEUP.md)** for the full story: how the Dynamic Lighting device is emulated, why
-OpenRGB stopped working after BIOS F60, and how the controller protocol was worked out without copying anyone's
-code.
+Read **[docs/WRITEUP.md](docs/WRITEUP.md)** for the full story: how the Dynamic Lighting device is emulated, what
+we found about the BIOS F60 change (and what is still unconfirmed), and how the controller protocol was worked out
+without copying anyone's code.
 
 Protocol details are in [docs/PROTOCOL.md](docs/PROTOCOL.md). Building, scripts and commands are in
 [docs/DEVELOPING.md](docs/DEVELOPING.md).

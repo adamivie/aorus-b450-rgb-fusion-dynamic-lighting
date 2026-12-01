@@ -46,6 +46,20 @@ Other RGB Fusion behaviour relevant to the issue:
   DesignWare I2C controllers are used only for MB ids above 110, and a UEFI `SMBMutex` variable handshake only on
   the Z270N-Gaming 5.
 
+## What this project does and doesn't cover
+
+| Point | Status |
+|---|---|
+| Control on an F60+ BIOS | Works on the **B450 AORUS M** (F68c) with the classic IT8295 command set. |
+| The boards named in the issue (ELITE V2, X470 ULTRA GAMING) | **Not covered.** Our bridge refuses every board but the B450 AORUS M, and we have no data from those boards. |
+| Boards whose BIOS now reports GPIO LEDs or the USB IT8297 | **Not covered.** No code for those paths. Our gate refuses rather than writing. |
+| Byte apply (0xFF) for 8-division firmware | **Not implemented.** Not needed on our board. |
+| Strip colour order (0x19 / 0x1E) | **Not implemented.** Not needed for D_LED1. |
+| A fix in OpenRGB itself | **Not done.** It needs the per-board data asked for below. |
+
+We could only read the issue's description; its comments require a GitLab login. Later discussion there may change
+the picture.
+
 ## Hypotheses for the boards in the issue
 
 1. **The BIOS now reports a different controller path.** If F60 changed the LED IDs on those boards
