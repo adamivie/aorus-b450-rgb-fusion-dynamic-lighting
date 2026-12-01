@@ -15,6 +15,8 @@ param(
 
 $app = Join-Path $script:RepoRoot 'artifacts\AorusLampBridge'
 if (-not (Test-Path -LiteralPath (Join-Path $app 'AorusLampBridge.exe'))) { throw "Published app not found in $app (dotnet publish)." }
+$tray = Join-Path $script:RepoRoot 'artifacts\AorusLampBridgeTray\AorusLampBridgeTray.exe'
+if (-not (Test-Path -LiteralPath $tray)) { throw "Published tray app not found at $tray (dotnet publish src\AorusLampBridge.Tray)." }
 $manifestPath = Join-Path $script:NativeOut 'signing-manifest.json'
 if (-not (Test-Path -LiteralPath $manifestPath)) { throw 'Signed native package not found (Build-Native.ps1, then Sign-Driver.ps1).' }
 $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
@@ -33,7 +35,7 @@ if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -F
 New-Item -ItemType Directory -Force -Path (Join-Path $stage 'app'), (Join-Path $stage 'native\driver') | Out-Null
 Copy-Item -Path (Join-Path $app '*') -Destination (Join-Path $stage 'app') -Recurse
 Get-ChildItem -LiteralPath (Join-Path $stage 'app') -Filter '*.pdb' -Recurse | Remove-Item
-Copy-Item -LiteralPath (Join-Path $script:NativeOut 'WinUHid.dll'), (Join-Path $script:NativeOut 'AorusDeviceSetup.exe') -Destination (Join-Path $stage 'app')
+Copy-Item -LiteralPath (Join-Path $script:NativeOut 'WinUHid.dll'), (Join-Path $script:NativeOut 'AorusDeviceSetup.exe'), $tray -Destination (Join-Path $stage 'app')
 foreach ($f in @('driver\WinUHidDriver.dll', 'driver\WinUHidDriver.inf', 'driver\WinUHidDriver.cat', 'WinUHid.dll',
                  'AorusDeviceSetup.exe', 'AorusLampBridge-DriverPublisher.cer', 'signing-manifest.json', 'build-manifest.json')) {
     Copy-Item -LiteralPath (Join-Path $script:NativeOut $f) -Destination (Join-Path $stage "native\$f")

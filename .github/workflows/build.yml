@@ -35,6 +35,9 @@ jobs:
       - name: Publish app
         run: dotnet publish src/AorusLampBridge -c Release -o artifacts/AorusLampBridge
 
+      - name: Publish tray app
+        run: dotnet publish src/AorusLampBridge.Tray -c Release -o artifacts/AorusLampBridgeTray
+
       - name: Build native (WinUHid driver, client, device setup)
         shell: powershell
         run: .\scripts\Build-Native.ps1 -AcceptMicrosoftKitLicense

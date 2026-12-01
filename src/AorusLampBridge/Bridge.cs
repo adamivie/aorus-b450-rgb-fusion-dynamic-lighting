@@ -29,6 +29,20 @@ internal static class Bridge
         using var stop = CreateStopEvent();
         Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Set(); };
         log.Info($"Bridge starting as {WindowsIdentity.GetCurrent().Name}");
+        var runtime = new BridgeRuntime(log, "hold");
+        using var pipeCts = new CancellationTokenSource();
+        Task pipeServer = Task.Run(() => runtime.ServeControlPipeAsync(pipeCts.Token));
+        try { return RunGated(log, stop, runtime); }
+        finally
+        {
+            runtime.Set(BridgeState.Stopping, "Stopping");
+            pipeCts.Cancel();
+            try { pipeServer.Wait(TimeSpan.FromSeconds(5)); } catch (AggregateException) { }
+        }
+    }
+
+    private static int RunGated(Log log, EventWaitHandle stop, BridgeRuntime runtime)
+    {
 
         if (!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator) &&
             !WindowsIdentity.GetCurrent().IsSystem)
@@ -58,8 +72,11 @@ internal static class Bridge
         try { config = LoadConfig(); layout = config.ToLayout(); }
         catch (Exception ex) { log.Check(false, "Configuration", ex.Message); return 2; }
         log.Info($"Lamps: {string.Join(", ", layout.Lamps.Select(l => $"{l.Name} (division {l.Division})"))}; max {config.MaxUpdatesPerSecond} updates/s; release: {config.ReleaseBehavior}");
+        runtime.InitRelease(config.ReleaseBehavior);
+        runtime.SetLamps(layout, null);
 
         // Wait (not fail) while competing RGB software runs; it is commonly started at logon.
+        runtime.Set(BridgeState.WaitingForCompetitor, "Checking for competing RGB software");
         if (!WaitForNoCompetitors(log, stop)) return 0;
 
         PawnIoBus bus;
@@ -76,17 +93,18 @@ internal static class Bridge
                 gate = new GuardResult(false, [$"Firmware 0x{fw:X8} differs from verified 0x{evidence.Firmware:X8}; run verify again."]);
             log.Check(gate.Allowed, "Variant gate", gate.Allowed ? $"{variant}, firmware 0x{fw:X8}" : string.Join(" ", gate.Reasons));
             if (!gate.Allowed) return 2;
+            runtime.SetIdentity(id.BiosVersion, fw);
 
-            return Serve(log, stop, bus, layout, config);
+            return Serve(log, stop, bus, layout, config, runtime);
         }
     }
 
-    private static int Serve(Log log, EventWaitHandle stop, PawnIoBus bus, LampArrayLayout layout, BridgeConfig config)
+    private static int Serve(Log log, EventWaitHandle stop, PawnIoBus bus, LampArrayLayout layout, BridgeConfig config, BridgeRuntime runtime)
     {
         var lampArray = new LampArrayDevice(layout);
         var composer = new FrameComposer(layout);
-        using var wake = new AutoResetEvent(false);
-        LampColor[]? latestFrame = null;
+        AutoResetEvent wake = runtime.Wake;
+        LampColor[]? latestFrame = null, lastApplied = null;
         int autonomousChanged = 0;
         lampArray.FrameCommitted += f => { Volatile.Write(ref latestFrame, f); wake.Set(); };
         lampArray.AutonomousModeChanged += _ => { Interlocked.Exchange(ref autonomousChanged, 1); wake.Set(); };
@@ -117,10 +135,11 @@ internal static class Bridge
         {
             var minInterval = TimeSpan.FromSeconds(1.0 / config.MaxUpdatesPerSecond);
             DateTime lastWrite = DateTime.MinValue, lastWatchdog = DateTime.UtcNow;
-            bool paused = false;
+            bool paused = false, userPaused = false;
             int errors = 0;
             var handles = new WaitHandle[] { stop, wake };
             log.Info("Bridge running. Windows owns the lamps once Dynamic Lighting takes control.");
+            runtime.Set(BridgeState.Released, "Waiting for Windows Dynamic Lighting to take control");
 
             while (true)
             {
@@ -136,20 +155,48 @@ internal static class Bridge
                         paused = competitor;
                         composer.Invalidate();   // the other tool may have changed the controller
                         log.Info(paused ? $"Paused: competing RGB software detected ({evidence})" : "Resumed: no competing RGB software");
-                        if (!paused) wake.Set();
+                        if (paused) runtime.Set(BridgeState.PausedForCompetitor, evidence);
+                        else
+                        {
+                            runtime.Set(lampArray.Autonomous ? BridgeState.Released : BridgeState.WindowsInControl, "Competing RGB software has exited");
+                            if (!lampArray.Autonomous && lastApplied is not null) Volatile.Write(ref latestFrame, lastApplied);
+                            wake.Set();
+                        }
                     }
                 }
                 if (paused) continue;
+
+                bool nowUserPaused = runtime.UserPaused;
+                if (nowUserPaused != userPaused)
+                {
+                    userPaused = nowUserPaused;
+                    if (!userPaused)
+                    {
+                        composer.Invalidate();
+                        if (!lampArray.Autonomous && lastApplied is not null) Volatile.Write(ref latestFrame, lastApplied);
+                    }
+                }
+                if (userPaused) continue;
 
                 if (Interlocked.Exchange(ref autonomousChanged, 0) == 1)
                 {
                     bool auto = lampArray.Autonomous;
                     log.Info(auto ? "Windows released lighting control" : "Windows acquired lighting control");
-                    if (auto && config.ReleaseColor() is Rgb release)
+                    runtime.Set(auto ? BridgeState.Released : BridgeState.WindowsInControl,
+                        auto ? "Windows released control (Dynamic Lighting off, or another app in control)" : "Windows Dynamic Lighting is in control");
+                    if (auto) runtime.TakeReleaseChanged();
+                    if (auto && BridgeConfig.ParseRelease(runtime.Release) is Rgb release)
                     {
                         composer.SetAll(release);
-                        if (!TryFlush(log, bus, composer, ref errors)) return 3;
+                        if (!TryFlush(log, bus, composer, runtime, ref errors)) return 3;
+                        runtime.SetAllLamps(layout, release);
                     }
+                }
+                else if (runtime.TakeReleaseChanged() && lampArray.Autonomous && BridgeConfig.ParseRelease(runtime.Release) is Rgb changed)
+                {
+                    composer.SetAll(changed);
+                    if (!TryFlush(log, bus, composer, runtime, ref errors)) return 3;
+                    runtime.SetAllLamps(layout, changed);
                 }
 
                 LampColor[]? frame = Volatile.Read(ref latestFrame);
@@ -163,33 +210,37 @@ internal static class Bridge
                 }
                 Interlocked.CompareExchange(ref latestFrame, null, frame);
                 composer.SetLampColors(frame);
-                if (!TryFlush(log, bus, composer, ref errors)) return 3;
+                if (!TryFlush(log, bus, composer, runtime, ref errors)) return 3;
+                lastApplied = frame;
+                runtime.SetLamps(layout, frame);
                 lastWrite = DateTime.UtcNow;
             }
 
             log.Info("Stop requested");
-            if (!paused && config.ReleaseColor() is Rgb onStop)
+            if (!paused && BridgeConfig.ParseRelease(runtime.Release) is Rgb onStop)
             {
                 composer.SetAll(onStop);
-                TryFlush(log, bus, composer, ref errors);
+                TryFlush(log, bus, composer, runtime, ref errors);
             }
         }
         log.Info("Bridge stopped");
         return 0;
     }
 
-    private static bool TryFlush(Log log, PawnIoBus bus, FrameComposer composer, ref int errors)
+    private static bool TryFlush(Log log, PawnIoBus bus, FrameComposer composer, BridgeRuntime runtime, ref int errors)
     {
         try
         {
-            composer.Flush(bus);
+            if (composer.Flush(bus) > 0) runtime.CountWrite();
             if (errors > 0) log.Info($"SMBus writes recovered after {errors} error(s)");
             errors = 0;
+            runtime.SetErrors(0);
             return true;
         }
         catch (Exception ex)
         {
             errors++;
+            runtime.SetErrors(errors);
             composer.Invalidate();
             log.Error($"SMBus write failed ({errors}/{MaxConsecutiveBusErrors}): {ex.Message}");
             if (errors < MaxConsecutiveBusErrors) return true;

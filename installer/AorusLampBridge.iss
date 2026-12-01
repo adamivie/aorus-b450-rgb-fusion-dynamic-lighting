@@ -44,6 +44,11 @@ UninstallDisplayIcon={app}\AorusLampBridge.exe
 [Tasks]
 Name: "disablestartup"; Description: "Stop RGB Fusion / GIGABYTE Control Center / OpenRGB / SignalRGB from starting with Windows (recommended: the bridge pauses while they run; undone on uninstall)"
 
+Name: "trayicon"; Description: "Show the AorusLampBridge tray icon at sign-in (status, pause/resume, settings)"
+
+[Registry]
+Root: HKLM; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "AorusLampBridge Tray"; ValueData: """{app}\AorusLampBridgeTray.exe"""; Tasks: trayicon; Flags: uninsdeletevalue
+
 [Files]
 ; Extracted on its own for the preflight check before anything is installed.
 Source: "{#Stage}\app\AorusLampBridge.exe"; Flags: dontcopy
@@ -53,9 +58,11 @@ Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 
 [Icons]
+Name: "{autoprograms}\AorusLampBridge\AorusLampBridge tray"; Filename: "{app}\AorusLampBridgeTray.exe"
 Name: "{autoprograms}\AorusLampBridge\Bridge logs"; Filename: "{commonappdata}\AorusLampBridge\logs"
 
 [Run]
+Filename: "{app}\AorusLampBridgeTray.exe"; Description: "Start the tray icon now"; Flags: postinstall nowait skipifsilent runasoriginaluser
 Filename: "ms-settings:personalization-lighting"; Description: "Open Dynamic Lighting settings"; Flags: postinstall shellexec skipifsilent nowait unchecked
 
 [Code]
@@ -130,6 +137,7 @@ begin
     RunBridge(OldExe, 'stop');
     Sleep(3000);
   end;
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM AorusLampBridgeTray.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Exec(ExpandConstant('{sys}\schtasks.exe'), '/End /TN AorusLampBridge', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM AorusLampBridge.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Sleep(1000);
@@ -224,6 +232,7 @@ var
 begin
   if CurUninstallStep = usUninstall then
   begin
+    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM AorusLampBridgeTray.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
     Params := 'installer-uninstall';
     if PurgeData then
       Params := Params + ' --purge';

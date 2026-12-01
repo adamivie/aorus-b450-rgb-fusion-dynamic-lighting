@@ -14,7 +14,8 @@ internal static class Cli
     public static int Run(string[] args)
     {
         if (args.Length == 0 || args[0] is "-h" or "--help" or "help") { Usage(); return args.Length == 0 ? ExitUsage : ExitOk; }
-        using var log = Log.Open(args[0]);
+        // Control commands are polled by scripts and the tray: no log file, no banner (keeps --json output clean).
+        using var log = args[0] is "status" or "pause" or "resume" or "set-release" ? Log.ConsoleOnly() : Log.Open(args[0]);
         try
         {
             return args[0] switch
@@ -26,6 +27,11 @@ internal static class Cli
                 "run" => args.Length == 1 ? Bridge.Run(log) : UsageError(log, "run takes no options."),
                 "stop" => args.Length == 1 ? Bridge.SignalStop(log)
                         : args is [_, "--wait"] ? StopAndWait(log) : UsageError(log, "stop takes only --wait."),
+                "status" => ControlCommand(log, "status", null, json: args.Contains("--json")),
+                "pause" => ControlCommand(log, "pause", null, json: args.Contains("--json")),
+                "resume" => ControlCommand(log, "resume", null, json: args.Contains("--json")),
+                "set-release" => args.Length >= 2 ? ControlCommand(log, "set-release", args[1], json: args.Contains("--json"))
+                                                  : UsageError(log, "set-release needs a value: hold, off or RRGGBB."),
                 "preflight" => Installer.Preflight(log),
                 "installer-install" => Installer.InstallAll(log, PackageArg(args), args.Contains("--disable-competitor-startup")),
                 "startup-scan" => StartupControl.Scan(log),
@@ -75,6 +81,11 @@ internal static class Cli
           AorusLampBridge run
               The Dynamic Lighting bridge (normally started by the SYSTEM scheduled task). Presents a virtual
               HID LampArray through WinUHid and writes Windows' frames to the IT8295. Same gates as above.
+
+          AorusLampBridge status | pause | resume | set-release <hold|off|RRGGBB>  [--json]
+              Control the running bridge (no elevation needed; --json for scripts and agents).
+              pause: lamps keep their colour and Dynamic Lighting changes are ignored until resume.
+              set-release: what the lamps show when Windows releases control (Dynamic Lighting off).
 
           AorusLampBridge stop [--wait]
               Asks a running bridge to stop (--wait: until it has exited).
@@ -190,6 +201,37 @@ internal static class Cli
     }
 
     private sealed record CheckContext(ProtocolVariant Variant, LedIds? Ids, SystemIdentity Identity);
+
+    /// <summary>Talks to the running bridge over its control pipe. Works unelevated; never touches the SMBus itself.</summary>
+    private static int ControlCommand(Log log, string command, string? value, bool json)
+    {
+        ControlResponse response;
+        try
+        {
+            response = ControlProtocol.SendAsync(new ControlRequest { Command = command, Value = value }, TimeSpan.FromSeconds(5))
+                .GetAwaiter().GetResult();
+        }
+        catch (Exception ex) when (ex is TimeoutException or OperationCanceledException or IOException or UnauthorizedAccessException)
+        {
+            if (json) Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new ControlResponse { Ok = false, Error = "The bridge is not running." }, ControlProtocol.Json));
+            else log.Error($"The bridge is not running ({ex.GetType().Name}).");
+            return 3;
+        }
+        if (json)
+        {
+            Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(response, ControlProtocol.Json));
+            return response.Ok ? ExitOk : ExitRefused;
+        }
+        if (!response.Ok) { log.Error(response.Error ?? "Refused."); return ExitRefused; }
+        BridgeStatus s = response.Status!;
+        Console.WriteLine($"State:      {ControlProtocol.Describe(s)}");
+        Console.WriteLine($"Detail:     {s.Detail}");
+        Console.WriteLine($"Lamps:      {string.Join(", ", s.Lamps.Select(l => $"{l.Name} (division {l.Division}) #{l.Color}"))}");
+        Console.WriteLine($"Release:    {s.ReleaseBehavior}   (when Windows releases control)");
+        Console.WriteLine($"BIOS / FW:  {s.Bios ?? "?"} / {s.Firmware ?? "?"}");
+        Console.WriteLine($"Writes:     {s.Writes}   errors in a row: {s.ConsecutiveErrors}   since {s.StartedAt:g}   v{s.Version}");
+        return ExitOk;
+    }
 
     private static string PackageArg(string[] args)
     {
@@ -371,6 +413,8 @@ internal sealed class Log : IDisposable
     public string? FilePath { get; }
 
     private Log(StreamWriter? file, string? path) { this.file = file; FilePath = path; }
+
+    public static Log ConsoleOnly() => new(null, null);
 
     public static Log Open(string command)
     {
