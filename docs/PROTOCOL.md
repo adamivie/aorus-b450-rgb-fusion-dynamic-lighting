@@ -110,3 +110,13 @@ The `inventory` command answers (a) without touching hardware.
 over SMBus with 10 slots and the 0x01FF word apply. That is the same command set the encoder already emits.
 F60+ writes are now allowed only through `VariantGate`, which requires those logged IDs and a recognised
 IT8295 firmware version read from command 0x30 immediately before writing.
+
+## Verified on hardware (2026-11-30, B450 AORUS M, BIOS F68c, IT8295 firmware 0x00020001)
+
+- `fwversion`: Block Read 0x30 at 0x68 returned `00 02 00 01` (class v2).
+- `test-zone --division 7 --color FF0000`: the ARGB strip on **D_LED1** turned solid red. So division 7 =
+  D_LED1, the slot byte order (4 = blue, 5 = green, 6 = red) is correct, and Block Write 0x26 plus Write Word
+  0x01FF to 0x17 is accepted on F68c. The strip is driven as one zone (per-zone only, as expected).
+- `test-zone --division 0`: both transactions ACKed; no visible change reported (division 0 unmapped so far).
+- Not yet mapped: divisions 0-6 and 8. RGB Fusion treats 7 and 8 as the digital headers (register 0x36
+  enables or disables digital-strip output) and 4+ as strip headers with colour-order calibration (0x19).
